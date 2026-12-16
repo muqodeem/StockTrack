@@ -12,11 +12,11 @@ Medicine shortages and medicine waste happen at the same time in the same city. 
 
 ## Plan (build log)
 
-- [ ] Stock ledger: append-only, double-entry, conserved across the network
-- [ ] Forecasting: days of stock, first-expiry-first-out expiry risk, data freshness
+- [x] Stock ledger: append-only, double-entry, conserved across the network
+- [x] Forecasting: days of stock, first-expiry-first-out expiry risk, data freshness
 - [ ] Agent loop: scan → detect → plan (transfer / escalate) → draft → human approves
-- [ ] Agent tools with hard safety checks (licence, cold chain, controlled medicines, donor reserve)
+- [x] Agent tools with hard safety checks (licence, cold chain, controlled medicines, donor reserve)
 - [ ] Chat channel: staff talk to the agent in English or Pidgin, by text or bin-card photo
-- [ ] Transfer lifecycle with reservations
+- [x] Transfer lifecycle with reservations
 - [ ] Web app: agent inbox, network view, chat, audit trail
 - [ ] Tests, simulated impact, demo video

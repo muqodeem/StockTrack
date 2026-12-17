@@ -20,7 +20,7 @@ EXPIRY_ALERT_MIN_VALUE = 20_000  # naira
 
 
 def _urgency(p: Position) -> int:
-    if p.days_of_stock is None or p.days_of_stock < 3:
+    if p.days_of_stock is None or p.days_of_stock < 5:
         return 1
     return 2 if p.days_of_stock < 7 else 3
 

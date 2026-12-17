@@ -59,7 +59,7 @@ BASE_RATE = {
 
 # Hand-set situations: (facility, item) -> dict(rate, final=[(qty, expiry offset)], eta, out_days_ago)
 SCENARIOS = {
-    ("ikorodu-gh", "oxytocin"): {"rate": 7, "final": [(14, 220)], "eta": 8},
+    ("ikorodu-gh", "oxytocin"): {"rate": 7, "final": [(26, 220)], "eta": 8},
     ("maryland-sh", "oxytocin"): {"rate": 2, "final": [(90, 30), (60, 300)], "eta": 20},
     ("ogudu-mc", "oxytocin"): {"rate": 2, "final": [(200, 260)], "eta": 25},
     ("ketu-phc", "oxytocin"): {"rate": 1.5, "final": [(80, 200)], "eta": 30},
@@ -135,19 +135,19 @@ def seed(s: Session, today: date, rng_seed: int = 7) -> None:
             if sum(served):
                 record(s, kind="receive", facility_id=fid, item_id=iid, on=start,
                        lines=[(fid, old.id, SUPPLIER, -sum(served)), (fid, old.id, ON_HAND, sum(served))],
-                       note="opening stock")
+                       note="opening stock", flush=False)
             for b, qty in finals:
                 received = start + timedelta(days=rng.randint(5, HISTORY_DAYS - 3))
                 record(s, kind="receive", facility_id=fid, item_id=iid, on=received,
-                       lines=[(fid, b.id, SUPPLIER, -qty), (fid, b.id, ON_HAND, qty)], note="delivery")
+                       lines=[(fid, b.id, SUPPLIER, -qty), (fid, b.id, ON_HAND, qty)], note="delivery", flush=False)
             for i, (d, got) in enumerate(zip(daily, served)):
                 on = start + timedelta(days=i + 1)
                 if got:
                     record(s, kind="issue", facility_id=fid, item_id=iid, on=on, actor="storekeeper",
-                           lines=[(fid, old.id, ON_HAND, -got), (fid, old.id, CONSUMED, got)])
+                           lines=[(fid, old.id, ON_HAND, -got), (fid, old.id, CONSUMED, got)], flush=False)
                 if d > got:
                     record(s, kind="unmet", facility_id=fid, item_id=iid, on=on, lines=[],
-                           quantity=d - got, actor="storekeeper")
+                           quantity=d - got, actor="storekeeper", flush=False)
             if spec.get("eta"):
                 s.add(ExpectedDelivery(facility_id=fid, item_id=iid,
                                        quantity=int(rate * 30), eta=today + timedelta(days=spec["eta"])))

@@ -30,7 +30,7 @@ def record(
     s: Session, *, kind: str, facility_id: str, item_id: str, on: date,
     lines: list[tuple[str, str, str, int]], actor: str = "system",
     idem_key: str | None = None, note: str = "", transfer_id: int | None = None,
-    quantity: int = 0,
+    quantity: int = 0, flush: bool = True,
 ) -> tuple[Event, bool]:
     """Write a balanced event. lines = (facility_id, batch_id, bucket, qty).
 
@@ -47,7 +47,8 @@ def record(
                idem_key=idem_key, note=note, transfer_id=transfer_id, quantity=quantity)
     ev.postings = [Posting(facility_id=f, batch_id=b, bucket=k, qty=q) for f, b, k, q in lines if q]
     s.add(ev)
-    s.flush()
+    if flush:
+        s.flush()
     return ev, True
 
 

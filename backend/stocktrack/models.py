@@ -4,12 +4,16 @@ Stock is never stored as a number that gets edited. Every change is an Event
 with Postings that move units between buckets and sum to zero per batch, so
 a balance is always the sum of its postings and the network conserves stock.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 # Buckets a unit of stock can sit in.
 SUPPLIER = "supplier"      # outside the network (manufacturer, medical store)
@@ -116,7 +120,7 @@ class Proposal(Base):
     evidence: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String, default="pending")  # pending | approved | dismissed | superseded
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Message(Base):
@@ -127,13 +131,29 @@ class Message(Base):
     role: Mapped[str]  # user | agent
     text: Mapped[str]
     actions: Mapped[list] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Draft(Base):
+    """A change the agent understood from a message, waiting for a person to confirm it."""
+    __tablename__ = "drafts"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    facility_id: Mapped[str] = mapped_column(ForeignKey("facilities.id"), index=True)
+    message_id: Mapped[int | None] = mapped_column(ForeignKey("messages.id"), nullable=True)
+    kind: Mapped[str]  # issue | unmet | receive | count | request
+    item_id: Mapped[str] = mapped_column(ForeignKey("items.id"))
+    quantity: Mapped[int]
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)  # lot, expiry, ward, flags
+    flags: Mapped[list] = mapped_column(JSON, default=list)   # things a person should check
+    status: Mapped[str] = mapped_column(String, default="draft")  # draft | confirmed | discarded
+    result: Mapped[str] = mapped_column(String, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AuditEntry(Base):
     __tablename__ = "audit"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     actor: Mapped[str]
     action: Mapped[str]
     detail: Mapped[str]

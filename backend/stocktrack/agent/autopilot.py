@@ -57,11 +57,59 @@ def _short_phrase(pos: dict, item: Item) -> str:
 
 # --- proposals -------------------------------------------------------------------------
 
+def _asked_key(p: Proposal, donor_id: str) -> str:
+    return f"proposal:{p.id}:asked:{donor_id}:q"
+
+
+def _ask_donor(s: Session, p: Proposal, leg: dict) -> int:
+    """Ask a donor store for its share of a transfer, and remember how much we asked for."""
+    item, fac = s.get(Item, p.item_id), s.get(Facility, p.facility_id)
+    pos = p.evidence.get("position", {})
+    s.add(AgentNote(key=_asked_key(p, leg["donor_id"]) + str(leg["qty"])))
+    say(s, leg["donor_id"],
+        f"{fac.name} {_short_phrase(pos, item)}. Can you send them {_units(leg['qty'], item.unit)}? "
+        f"You can spare that and still keep three weeks for your own patients"
+        + (f", and {leg['rescues']} of them would otherwise expire on your shelf" if leg.get("rescues") else "")
+        + f". They're {leg['minutes']} minutes away. A pharmacist here can approve it.",
+        actions=[{"proposal_id": p.id}])
+    return 1
+
+
+def _donor_changes(s: Session, p: Proposal) -> int:
+    """A pending transfer was re-planned: tell each donor if what we're asking them for changed.
+
+    A new donor gets the full ask; a donor whose amount moved by 15% or more gets a
+    short correction, so nobody approves a number we no longer mean.
+    """
+    item, fac = s.get(Item, p.item_id), s.get(Facility, p.facility_id)
+    sent = 0
+    for leg in p.plan.get("legs", []):
+        prefix = _asked_key(p, leg["donor_id"])
+        last = s.scalar(select(AgentNote.key).where(AgentNote.key.like(prefix + "%"))
+                        .order_by(AgentNote.id.desc()).limit(1))
+        if last is None:
+            sent += _ask_donor(s, p, leg)
+            continue
+        before = int(last[len(prefix):])
+        if abs(leg["qty"] - before) < max(1, 0.15 * before):
+            continue
+        s.add(AgentNote(key=prefix + str(leg["qty"])))
+        say(s, leg["donor_id"],
+            f"Correction to my request for {item.name}: {fac.name} now needs "
+            f"{_units(leg['qty'], item.unit)} from you, not {before:,}. "
+            + ("You can still spare that and keep three weeks for your own patients."
+               if leg["qty"] > before else "Their need has gone down.")
+            + " Approving sends the new amount.",
+            actions=[{"proposal_id": p.id}])
+        sent += 1
+    return sent
+
+
 def _notify_proposal(s: Session, p: Proposal, today: date) -> int:
     # Speak when a proposal first appears, and again only if it becomes more urgent.
     said = [f"proposal:{p.id}:u{u}" for u in range(1, p.urgency + 1)]
     if s.scalar(select(AgentNote.id).where(AgentNote.key.in_(said))) is not None:
-        return 0
+        return _donor_changes(s, p) if p.kind == "transfer" and p.status == "pending" else 0
     _once(s, said[-1])
     item, fac = s.get(Item, p.item_id), s.get(Facility, p.facility_id)
     pos = p.evidence.get("position", {})
@@ -83,13 +131,7 @@ def _notify_proposal(s: Session, p: Proposal, today: date) -> int:
             actions=[{"proposal_id": p.id}])
         sent += 1
         for leg in legs:
-            say(s, leg["donor_id"],
-                f"{fac.name} {_short_phrase(pos, item)}. Can you send them {_units(leg['qty'], item.unit)}? "
-                f"You can spare that and still keep three weeks for your own patients"
-                + (f", and {leg['rescues']} of them would otherwise expire on your shelf" if leg.get("rescues") else "")
-                + f". They're {leg['minutes']} minutes away. A pharmacist here can approve it.",
-                actions=[{"proposal_id": p.id}])
-            sent += 1
+            sent += _ask_donor(s, p, leg)
     elif p.kind == "escalate":
         for line in p.plan.get("lines", []):
             reason = p.evidence.get("reason", "")

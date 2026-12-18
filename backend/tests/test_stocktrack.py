@@ -151,6 +151,20 @@ def test_round_tells_the_short_store_and_asks_the_donor(s, today):
     assert msg.actions and "proposal_id" in msg.actions[0]
 
 
+def test_donor_is_told_when_the_amount_asked_for_changes(s, today):
+    autopilot.run_round(s, today, "test")
+    ask = next(m for m in _alerts(s, "maryland-sh") if "Can you send" in m.text and "Oxytocin" in m.text)
+    # Ikorodu turns patients away: the need grows, so the amount asked of Maryland must too.
+    ledger.unmet(s, "ikorodu-gh", "oxytocin", 120, today)
+    autopilot.run_round(s, today, "test")
+    fixes = [m for m in _alerts(s, "maryland-sh") if m.text.startswith("Correction") and "Oxytocin" in m.text]
+    assert len(fixes) == 1 and fixes[0].actions == ask.actions
+    p = s.get(Proposal, ask.actions[0]["proposal_id"])
+    qty = next(l["qty"] for l in p.plan["legs"] if l["donor_id"] == "maryland-sh")
+    assert f"needs {qty} amps" in fixes[0].text
+    assert autopilot.run_round(s, today, "test")["messages"] == 0
+
+
 def test_round_says_nothing_twice(s, today):
     first = autopilot.run_round(s, today, "test")["messages"]
     assert first > 0

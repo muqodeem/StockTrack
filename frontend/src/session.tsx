@@ -119,19 +119,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 /** Fetch on mount and whenever anything changes. */
 export function useData<T>(path: string | null): { data: T | null; error: string | null; reload: () => void } {
   const { version, persona } = useSession();
-  const [data, setData] = useState<T | null>(null);
+  // Remember which path the data came from, so a page never shows another path's data
+  // (e.g. the previous store's chat) while the new request is still in flight.
+  const [got, setGot] = useState<{ path: string; data: T } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!path) return;
     let live = true;
     api.get<T>(path).then(
-      (d) => live && (setData(d), setError(null)),
+      (d) => live && (setGot({ path, data: d }), setError(null)),
       (e) => live && setError(e.message),
     );
     return () => {
       live = false;
     };
   }, [path, version, persona.id, tick]);
+  const data = got && got.path === path ? got.data : null;
   return { data, error, reload: () => setTick((t) => t + 1) };
 }

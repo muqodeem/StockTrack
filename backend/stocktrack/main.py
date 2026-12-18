@@ -54,17 +54,25 @@ async def lifespan(_app):
     yield
 
 
+_awake: dict = {"enabled": False, "last_ping_at": None, "last_result": None, "pings": 0}
+
+
 def _keep_awake(url: str, every: int = 600) -> None:
     """Free Render services sleep after 15 idle minutes, which also resets the demo data.
     An outside request every 10 minutes keeps it up. (GitHub Actions pings too, as a backup.)"""
     import time
+    from datetime import datetime, timezone
     import httpx
+    _awake["enabled"] = True
     while True:
         time.sleep(every)
         try:
-            httpx.get(f"{url}/api/status", timeout=20)
-        except httpx.HTTPError:
-            pass
+            r = httpx.get(f"{url}/api/status?ping=self", timeout=20)
+            _awake["last_result"] = f"HTTP {r.status_code}"
+        except httpx.HTTPError as e:
+            _awake["last_result"] = type(e).__name__
+        _awake["last_ping_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        _awake["pings"] += 1
 
 
 app = FastAPI(title="StockTrack", lifespan=lifespan)
@@ -106,8 +114,10 @@ def fail(e: Exception):
 @app.get("/api/status")
 def status(s: Session = Depends(get_session)):
     p = llm.provider()
+    from .agent.llm import chain
     return {"today": today().isoformat(), "model": p["model"] if p else None,
-            "provider": p["name"] if p else None, "ledger": ledger.verify(s)}
+            "provider": p["name"] if p else None, "models": [l["model"] for l in chain()],
+            "keep_awake": _awake, "ledger": ledger.verify(s)}
 
 
 @app.get("/api/facilities")

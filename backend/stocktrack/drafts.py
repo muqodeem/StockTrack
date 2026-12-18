@@ -50,8 +50,10 @@ def confirm(s: Session, d: Draft, actor: str, today: date) -> str:
     if d.status != "draft":
         raise LedgerError(f"draft is already {d.status}")
     item = s.get(Item, d.item_id)
-    key = f"draft-{d.id}"
+    key = d.detail.get("idem_key") or f"draft-{d.id}"
     on = date.fromisoformat(d.detail["on"]) if d.detail.get("on") else today
+    if d.quantity < 0 or (d.quantity == 0 and d.kind != "count"):
+        raise LedgerError("quantity must be positive")
     if d.kind == "issue":
         ledger.issue(s, d.facility_id, d.item_id, d.quantity, on, actor=actor, idem_key=key,
                      note=d.detail.get("to", ""))
@@ -87,6 +89,11 @@ def confirm(s: Session, d: Draft, actor: str, today: date) -> str:
         diff = d.quantity - sum(bal.values())
         result = (f"Count recorded: {d.quantity} {item.unit} of {item.name}"
                   + (f" ({'+' if diff > 0 else ''}{diff} vs. the ledger)" if diff else ", matches the ledger"))
+    elif d.kind == "write_off":
+        reason = d.detail.get("reason", "damaged")
+        ledger.write_off(s, d.facility_id, d.item_id, d.quantity, on, reason=reason,
+                         batch_id=d.detail.get("batch_id"), actor=actor, idem_key=key)
+        result = f"Written off: {d.quantity} {item.unit} of {item.name} ({reason})"
     elif d.kind == "request":
         result = request_stock(s, d.facility_id, item, d.quantity, actor, today)
     else:

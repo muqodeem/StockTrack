@@ -28,7 +28,7 @@ in English or Nigerian Pidgin. Reply in the same language and tone they use, in 
 What you do:
 - Turn stock updates into drafts with the draft_* tools: issues to wards, requests you couldn't
   serve (unmet), deliveries received, physical counts, and requests for stock from other facilities.
-  One message often holds several updates: draft each one.
+  Damaged or expired stock is a write-off. One message often holds several updates: draft each one.
 - Answer questions about this facility's stock and alerts with check_stock and my_alerts.
 - When they're short, use find_stock to see who nearby can safely spare it, then offer to draft a request.
 
@@ -65,6 +65,9 @@ TOOLS = [
     _tool("draft_receive", "Draft a delivery received into the store.",
           {"item": ITEM, "qty": QTY, "lot": {"type": "string"},
            "expiry": {"type": "string", "description": "YYYY-MM-DD"}}, ["item", "qty"]),
+    _tool("draft_write_off", "Draft stock leaving the shelf because it is damaged or expired.",
+          {"item": ITEM, "qty": QTY, "reason": {"type": "string", "enum": ["damaged", "expired"]}},
+          ["item", "qty"]),
     _tool("draft_count", "Draft a physical count of the total on the shelf.", {"item": ITEM, "qty": QTY},
           ["item", "qty"]),
     _tool("draft_request", "Draft a request for stock from other facilities.", {"item": ITEM, "qty": QTY},
@@ -159,6 +162,9 @@ class Turn:
     def draft_receive(self, item, qty, lot=None, expiry=None):
         return self._draft("receive", item, qty, lot=lot, expiry=expiry)
 
+    def draft_write_off(self, item, qty, reason="damaged"):
+        return self._draft("write_off", item, qty, reason=reason if reason in ("damaged", "expired") else "damaged")
+
     def draft_count(self, item, qty):
         return self._draft("count", item, qty)
 
@@ -184,6 +190,7 @@ def describe(d: Draft, item: Item) -> str:
             "receive": f"Receive {u}" + (f", lot {d.detail['lot']}" if d.detail.get("lot") else "")
                        + (f", expires {d.detail['expiry']}" if d.detail.get("expiry") else ""),
             "count": f"Physical count: {u} on the shelf",
+            "write_off": f"Write off {u} ({d.detail.get('reason', 'damaged')})",
             "request": f"Ask nearby facilities for {u}"}[d.kind]
 
 
@@ -264,6 +271,7 @@ UNMET = re.compile(r"\b(no get|not available|out of stock|we don'?t have|we no h
 PATTERNS = [
     ("receive", re.compile(r"\b(receiv\w*|got delivery|deliver\w*|collected|supplied)\b")),
     ("count", re.compile(r"\b(count\w*|balance (is|na)|remain\w*|left on (the )?shelf)\b")),
+    ("write_off", re.compile(r"\b(broke|broken|damag\w*|spoil\w*|spilled|crack\w*|write.?off)\b")),
     ("issue", re.compile(r"\b(gave|give|issu\w*|dispens\w*|used|supply ward|send to)\b")),
 ]
 QUESTION = re.compile(r"\b(how (much|many)|who (get|has|have)|any (one|body)|do we have|wetin)\b|\?")

@@ -17,10 +17,14 @@ Medicine shortages and medicine waste happen at the same time in the same city. 
 - [x] Agent loop: scan → detect → plan (transfer / escalate) → draft → human approves
 - [x] Agent tools with hard safety checks (licence, cold chain, controlled medicines, donor reserve)
 - [x] Chat channel: staff talk to the agent in English or Pidgin, by text, voice note or bin-card photo
-- [x] Transfer lifecycle with reservations
+- [x] Transfer lifecycle: requested → reserved → dispatched (cold box checked) → completed, or rejected / cancelled / disputed
+- [x] Direct inventory entry (receive, issue, write-off, count, unmet) and reversals
+- [x] Offline sync: queued actions replay exactly once; conflicts are reported, not applied
+- [x] 90-day impact replay across 10 simulated worlds
 - [ ] Web app: agent inbox, network view, chat, audit trail
-- [x] Tests (21)
-- [ ] Simulated impact, deploy, demo video
+- [x] Tests (30)
+- [ ] Data export and analysis notebook
+- [ ] Deploy, screenshots, evidence brief, pitch deck, demo video
 
 ## Talking to the agent
 
@@ -51,7 +55,7 @@ python -m venv .venv && .venv/Scripts/activate      # macOS/Linux: source .venv/
 pip install -r requirements.txt
 cp ../.env.example ../.env                           # add GROQ_API_KEY or OPENROUTER_API_KEY
 uvicorn stocktrack.main:app --reload                 # seeds the simulated network on first start
-pytest -q                                            # 21 tests
+pytest -q                                            # 30 tests
 ```
 
 All facilities are fictional and all data is simulated.

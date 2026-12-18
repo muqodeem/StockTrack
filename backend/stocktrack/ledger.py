@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .models import (
-    CONSUMED, EXPIRED, IN_TRANSIT, ON_HAND, PHYSICAL, RESERVED, SUPPLIER, VARIANCE,
+    CONSUMED, DAMAGED, EXPIRED, IN_TRANSIT, ON_HAND, PHYSICAL, RESERVED, SUPPLIER, VARIANCE,
     Batch, Event, Posting,
 )
 
@@ -129,6 +129,65 @@ def count(s, facility_id, item_id, counted: dict[str, int], on, **kw):
     return record(s, kind="count", facility_id=facility_id, item_id=item_id, on=on, lines=lines, **kw)
 
 
+def write_off(s, facility_id, item_id, qty, on, reason: str = "damaged", batch_id: str | None = None, **kw):
+    """Damaged or expired stock leaves the shelf. Expired write-offs take expired batches first."""
+    if qty <= 0:
+        raise LedgerError("quantity must be positive")
+    if reason not in ("damaged", "expired"):
+        raise LedgerError("reason must be damaged or expired")
+    if (prior := _existing(s, kw.get("idem_key"))) is not None:
+        return prior, False
+    bucket = DAMAGED if reason == "damaged" else EXPIRED
+    bal = batch_balances(s, facility_id, item_id)
+    if batch_id:
+        if bal.get(batch_id, 0) < qty:
+            raise LedgerError(f"batch has only {bal.get(batch_id, 0)} on the shelf")
+        picks = [(batch_id, qty)]
+    else:
+        batches = sorted(s.scalars(select(Batch).where(Batch.id.in_(bal))), key=lambda b: b.expiry)
+        picks, need = [], qty
+        for b in batches:
+            if need <= 0:
+                break
+            take = min(bal[b.id], need)
+            picks.append((b.id, take))
+            need -= take
+        if need > 0:
+            raise LedgerError(f"only {qty - need} on the shelf")
+    lines = []
+    for bid, q in picks:
+        lines += [(facility_id, bid, ON_HAND, -q), (facility_id, bid, bucket, q)]
+    return record(s, kind="write_off", facility_id=facility_id, item_id=item_id, on=on, lines=lines,
+                  note=kw.pop("note", reason), **kw)
+
+
+REVERSIBLE = {"receive", "issue", "write_off", "count", "unmet"}
+
+
+def reverse(s: Session, event_id: int, on: date, actor: str, reason: str) -> Event:
+    """Undo a mistaken entry with an equal and opposite event. Nothing is ever deleted."""
+    ev = s.get(Event, event_id)
+    if ev is None:
+        raise LedgerError("no such event")
+    if ev.kind not in REVERSIBLE:
+        raise LedgerError(f"{ev.kind} events belong to a transfer; use the transfer's own actions")
+    if ev.reversed:
+        raise LedgerError("this entry was already reversed")
+    lines = [(p.facility_id, p.batch_id, p.bucket, -p.qty) for p in ev.postings]
+    # A reversal must not leave a physical balance negative (e.g. reversing a receipt already issued).
+    for f, b, bucket, q in lines:
+        if bucket in PHYSICAL and q < 0:
+            have = int(s.scalar(select(func.coalesce(func.sum(Posting.qty), 0)).where(
+                Posting.facility_id == f, Posting.batch_id == b, Posting.bucket == bucket)))
+            if have + q < 0:
+                raise LedgerError("can't reverse: some of those units have already been used")
+    rev, _ = record(s, kind="reversal", facility_id=ev.facility_id, item_id=ev.item_id, on=on, lines=lines,
+                    actor=actor, quantity=-ev.quantity, note=f"reverses #{ev.id}: {reason}")
+    rev.reverses_id = ev.id
+    ev.reversed = True
+    return rev
+
+
 # --- verification -----------------------------------------------------------
 
 def verify(s: Session) -> dict:
@@ -154,5 +213,5 @@ def verify(s: Session) -> dict:
     }
 
 
-__all__ = ["LedgerError", "record", "receive", "issue", "unmet", "expire_due", "count",
+__all__ = ["LedgerError", "record", "receive", "issue", "unmet", "expire_due", "count", "write_off", "reverse",
            "fefo", "batch_balances", "verify", "RESERVED", "IN_TRANSIT"]

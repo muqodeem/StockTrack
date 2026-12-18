@@ -137,11 +137,62 @@ def test_transfer_lifecycle_conserves_stock(s, today):
         transfers.create(s, item_id="oxytocin", donor_id="maryland-sh", recipient_id="ikorodu-gh",
                          qty=donor_before.usable, on=today, actor="t")
     rec_before = pos(s, today, "ikorodu-gh", "oxytocin").usable
-    transfers.dispatch(s, t, today, "rider")
+    with pytest.raises(LedgerError, match="cold box"):
+        transfers.dispatch(s, t, today, "rider")
+    transfers.dispatch(s, t, today, "rider", cold_box_confirmed=True)
     assert pos(s, today, "ikorodu-gh", "oxytocin").usable == rec_before  # in transit: usable nowhere
     transfers.receive(s, t, 38, today, "pharmacist")
     assert pos(s, today, "ikorodu-gh", "oxytocin").usable == rec_before + 38
+    assert t.status == "disputed"  # 2 missing: posted to loss, dispute opened
+    transfers.resolve(s, t, "coord", "two amps broke in transit")
+    assert t.status == "completed"
     assert ledger.verify(s)["ok"]
+
+
+def test_full_receipt_completes(s, today):
+    t = transfers.create(s, item_id="amoxicillin", donor_id="mushin-gh", recipient_id="isolo-phc",
+                         qty=100, on=today, actor="t")
+    transfers.dispatch(s, t, today, "rider")  # not cold chain: no cold box needed
+    transfers.receive(s, t, 100, today, "p")
+    assert t.status == "completed" and [h["status"] for h in t.history] == [
+        "requested", "reserved", "dispatched", "completed"]
+
+
+def test_rejected_request_moves_nothing(s, today):
+    before = pos(s, today, "maryland-sh", "oxytocin").usable
+    t = transfers.request(s, item_id="oxytocin", donor_id="maryland-sh", recipient_id="ikorodu-gh",
+                          qty=30, on=today, actor="t")
+    assert pos(s, today, "maryland-sh", "oxytocin").usable == before
+    transfers.reject(s, t, "maryland pharmacist", "keeping it for a scheduled C-section list")
+    assert t.status == "rejected" and pos(s, today, "maryland-sh", "oxytocin").usable == before
+    with pytest.raises(LedgerError):
+        transfers.approve(s, t, today, "x")
+
+
+def test_reversal_undoes_an_entry(s, today):
+    before = pos(s, today, "maryland-sh", "oxytocin").usable
+    ev, _ = ledger.issue(s, "maryland-sh", "oxytocin", 10, today)
+    ledger.reverse(s, ev.id, today, "pharmacist", "typed 10 instead of 1")
+    assert pos(s, today, "maryland-sh", "oxytocin").usable == before
+    with pytest.raises(LedgerError):
+        ledger.reverse(s, ev.id, today, "pharmacist", "again")
+    assert ledger.verify(s)["ok"]
+
+
+def test_cannot_reverse_a_receipt_already_used(s, today):
+    b = Batch(id="t-new", item_id="ors", lot="NEW", expiry=today + timedelta(days=300))
+    s.add(b)
+    s.flush()
+    ev, _ = ledger.receive(s, "ketu-phc", b, 10, today)
+    ledger.write_off(s, "ketu-phc", "ors", 5, today, reason="damaged", batch_id=b.id)
+    with pytest.raises(LedgerError, match="already been used"):
+        ledger.reverse(s, ev.id, today, "p", "wrong receipt")
+
+
+def test_write_off_moves_to_damaged(s, today):
+    before = pos(s, today, "agege-gh", "ors").usable
+    ledger.write_off(s, "agege-gh", "ors", 4, today, reason="damaged")
+    assert pos(s, today, "agege-gh", "ors").usable == before - 4 and ledger.verify(s)["ok"]
 
 
 def test_cancel_returns_stock(s, today):
@@ -208,7 +259,55 @@ def test_only_the_donor_pharmacist_or_coordinator_approves(client):
     r = client.post(f"/api/proposals/{oxy['id']}/approve", headers=staff("maryland-sh", "pharmacist"))
     assert r.status_code == 200 and r.json()["transfers"]
     tid = r.json()["transfers"][0]
-    assert client.post(f"/api/transfers/{tid}/dispatch", headers=staff("maryland-sh", "rider")).status_code == 200
+    assert client.post(f"/api/transfers/{tid}/dispatch", json={"cold_box_confirmed": True},
+                       headers=staff("maryland-sh", "rider")).status_code == 200
     assert client.post(f"/api/transfers/{tid}/receive", headers=staff("maryland-sh", "pharmacist")).status_code == 403
     assert client.post(f"/api/transfers/{tid}/receive", headers=staff("ikorodu-gh")).status_code == 200
     assert client.get("/api/ledger/verify").json()["ok"]
+
+
+def test_offline_sync_detects_conflicts(client):
+    h = staff("ikorodu-gh")
+    usable = next(x for x in client.get("/api/facilities/ikorodu-gh/stock", headers=h).json()
+                  if x["item_id"] == "oxytocin")["usable"]
+    phone_a = {"device_id": "phone-a", "ops": [
+        {"op": "issue", "item_id": "oxytocin", "quantity": usable, "idem_key": "a-1"}]}
+    phone_b = {"device_id": "phone-b", "ops": [
+        {"op": "issue", "item_id": "oxytocin", "quantity": 5, "idem_key": "b-1"},
+        {"op": "unmet", "item_id": "rdt", "quantity": 8, "idem_key": "b-2"}]}
+    assert [r["status"] for r in client.post("/api/sync", json=phone_a, headers=h).json()["results"]] == ["ok"]
+    # Phone A replays after a flaky connection: applied once only.
+    assert [r["status"] for r in client.post("/api/sync", json=phone_a, headers=h).json()["results"]] == ["duplicate"]
+    # Phone B also issued the last units while offline: a conflict, not a negative balance.
+    assert [r["status"] for r in client.post("/api/sync", json=phone_b, headers=h).json()["results"]] == ["conflict", "ok"]
+    assert client.get("/api/ledger/verify").json()["ok"]
+
+
+def test_request_approve_flow_over_api(client):
+    r = client.post("/api/transfers", json={"item_id": "oxytocin", "donor_id": "maryland-sh", "quantity": 20},
+                    headers=staff("ikorodu-gh", "pharmacist"))
+    tid = r.json()["id"]
+    assert r.json()["status"] == "requested"
+    assert client.post(f"/api/transfers/{tid}/approve", headers=staff("ikorodu-gh", "pharmacist")).status_code == 403
+    assert client.post(f"/api/transfers/{tid}/approve", headers=staff("maryland-sh", "pharmacist")).json()["status"] == "reserved"
+    assert client.post(f"/api/transfers/{tid}/dispatch", headers=staff("maryland-sh", "rider")).status_code == 409
+    r = client.post(f"/api/transfers/{tid}/dispatch", json={"cold_box_confirmed": True}, headers=staff("maryland-sh", "rider"))
+    assert r.json()["status"] == "dispatched"
+    r = client.post(f"/api/transfers/{tid}/receive", json={"received_qty": 20}, headers=staff("ikorodu-gh"))
+    assert r.json()["status"] == "completed"
+
+
+def test_match_explains_every_facility(client):
+    r = client.get("/api/match", params={"recipient": "ikorodu-gh", "item": "oxytocin"}, headers=COORD).json()
+    assert r["eligible"][0]["donor_id"] == "maryland-sh"
+    assert len(r["eligible"]) + len(r["ruled_out"]) == 10 and not r["escalate"]
+    r = client.get("/api/match", params={"recipient": "ikorodu-gh", "item": "pethidine"}, headers=COORD).json()
+    assert r["blocked"] and r["escalate"] and not r["eligible"]
+
+
+def test_simulation_is_deterministic_and_helps():
+    from stocktrack.simulate import replay
+    a, b = replay(worlds=2), replay(worlds=2)
+    assert a["summary"] == b["summary"]
+    by = {m["metric"]: m for m in a["summary"]}
+    assert by["stockout_days"]["change_pct_mean"] < 0 and by["unmet_units"]["change_pct_mean"] < 0

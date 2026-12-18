@@ -20,8 +20,9 @@ from . import drafts as draft_ops, ledger, transfers  # noqa: E402
 from .agent import chat, llm, planner  # noqa: E402
 from .db import Base, SessionLocal, engine, get_session  # noqa: E402
 from .insight import positions  # noqa: E402
+from .safety import find_donors  # noqa: E402
 from .ledger import LedgerError  # noqa: E402
-from .models import AuditEntry, Draft, Facility, Item, Message, Proposal, Transfer  # noqa: E402
+from .models import AuditEntry, Draft, Event, Facility, Item, Message, Proposal, Transfer  # noqa: E402
 from .seed import reset as reset_db, seed  # noqa: E402
 
 ROLES = ("storekeeper", "pharmacist", "rider", "coordinator")
@@ -208,10 +209,13 @@ def dismiss(pid: int, s: Session = Depends(get_session), a: Actor = Depends(acto
 
 def transfer_dict(s: Session, t: Transfer) -> dict:
     it = s.get(Item, t.item_id)
-    return {"id": t.id, "item": it.name, "unit": it.unit, "quantity": t.quantity, "status": t.status,
+    return {"id": t.id, "item_id": t.item_id, "item": it.name, "unit": it.unit, "cold_chain": it.cold_chain,
+            "quantity": t.quantity, "status": t.status,
             "donor_id": t.donor_id, "donor": s.get(Facility, t.donor_id).name,
             "recipient_id": t.recipient_id, "recipient": s.get(Facility, t.recipient_id).name,
-            "received_qty": t.received_qty, "created_on": t.created_on.isoformat()}
+            "received_qty": t.received_qty, "created_on": t.created_on.isoformat(),
+            "requested_by": t.requested_by, "cold_box_confirmed": t.cold_box_confirmed,
+            "note": t.note, "history": t.history}
 
 
 @app.get("/api/transfers")
@@ -222,34 +226,234 @@ def list_transfers(s: Session = Depends(get_session), a: Actor = Depends(actor))
     return [transfer_dict(s, t) for t in s.scalars(q)]
 
 
-class ReceiveIn(BaseModel):
-    received_qty: int = Field(ge=0)
+class TransferIn(BaseModel):
+    item_id: str
+    donor_id: str
+    quantity: int = Field(gt=0)
+    recipient_id: str | None = None
 
 
-@app.post("/api/transfers/{tid}/{action}")
-def transfer_action(tid: int, action: str, body: ReceiveIn | None = None,
-                    s: Session = Depends(get_session), a: Actor = Depends(actor)):
-    t = s.get(Transfer, tid) or fail(LookupError("no such transfer"))
-    who = f"{a.name} ({a.role})"
-    at_donor = a.role == "coordinator" or a.facility_id == t.donor_id
-    at_recipient = a.role == "coordinator" or a.facility_id == t.recipient_id
+@app.post("/api/transfers")
+def request_transfer(body: TransferIn, s: Session = Depends(get_session), a: Actor = Depends(actor)):
+    """The recipient asks a specific donor. Nothing moves until the donor approves."""
+    rid = scoped_facility(a, body.recipient_id)
+    if a.role == "rider":
+        raise HTTPException(403, "riders can't request stock")
     try:
-        if action == "dispatch" and at_donor and a.role != "storekeeper":
-            transfers.dispatch(s, t, today(), who)
-        elif action == "receive" and at_recipient:
-            transfers.receive(s, t, body.received_qty if body else t.quantity, today(), who)
-        elif action == "cancel" and (at_donor or at_recipient) and a.role in ("pharmacist", "coordinator"):
-            transfers.cancel(s, t, today(), who)
-        elif action in ("dispatch", "receive", "cancel"):
-            raise HTTPException(403, f"your role can't {action} this transfer")
-        else:
-            raise HTTPException(404, "unknown action")
+        t = transfers.request(s, item_id=body.item_id, donor_id=body.donor_id, recipient_id=rid,
+                              qty=body.quantity, on=today(), actor=f"{a.name} ({a.role})")
     except LedgerError as e:
         s.rollback()
         fail(e)
-    s.add(AuditEntry(actor=who, action=f"transfer {action}", detail=f"#{t.id} {t.quantity} {t.item_id}"))
+    s.add(AuditEntry(actor=f"{a.name} ({a.role})", action="transfer request",
+                     detail=f"#{t.id} {t.quantity} {t.item_id} from {t.donor_id} to {t.recipient_id}"))
     s.commit()
     return transfer_dict(s, t)
+
+
+class TransferActionIn(BaseModel):
+    received_qty: int | None = Field(default=None, ge=0)
+    cold_box_confirmed: bool = False
+    note: str = ""
+
+
+@app.post("/api/transfers/{tid}/{action}")
+def transfer_action(tid: int, action: str, body: TransferActionIn | None = None,
+                    s: Session = Depends(get_session), a: Actor = Depends(actor)):
+    t = s.get(Transfer, tid) or fail(LookupError("no such transfer"))
+    body = body or TransferActionIn()
+    who = f"{a.name} ({a.role})"
+    coord = a.role == "coordinator"
+    at_donor = coord or a.facility_id == t.donor_id
+    at_recipient = coord or a.facility_id == t.recipient_id
+    pharmacist = coord or a.role == "pharmacist"
+    allowed = {
+        "approve": at_donor and pharmacist,          # a licensed person at the donor verifies
+        "reject": at_donor and pharmacist,
+        "dispatch": at_donor and a.role in ("pharmacist", "rider", "coordinator"),
+        "receive": at_recipient and a.role != "rider",
+        "cancel": (at_donor or at_recipient) and pharmacist,
+        "resolve": coord,
+    }
+    if action not in allowed:
+        raise HTTPException(404, "unknown action")
+    if not allowed[action]:
+        raise HTTPException(403, f"your role can't {action} this transfer")
+    try:
+        if action == "approve":
+            transfers.approve(s, t, today(), who)
+        elif action == "reject":
+            transfers.reject(s, t, who, body.note)
+        elif action == "dispatch":
+            transfers.dispatch(s, t, today(), who, cold_box_confirmed=body.cold_box_confirmed)
+        elif action == "receive":
+            qty = t.quantity if body.received_qty is None else body.received_qty
+            transfers.receive(s, t, qty, today(), who, body.note)
+        elif action == "cancel":
+            transfers.cancel(s, t, today(), who)
+        else:
+            transfers.resolve(s, t, who, body.note or "closed by coordinator")
+    except LedgerError as e:
+        s.rollback()
+        fail(e)
+    s.add(AuditEntry(actor=who, action=f"transfer {action}", detail=f"#{t.id} {t.quantity} {t.item_id}"
+                     + (f" ({body.note})" if body.note else "")))
+    s.commit()
+    return transfer_dict(s, t)
+
+
+@app.get("/api/match")
+def match(recipient: str, item: str, qty: int | None = None, s: Session = Depends(get_session),
+          a: Actor = Depends(actor)):
+    """Eligible donors (ranked, with reasons) and every facility ruled out (with the rule it failed)."""
+    rid = scoped_facility(a, recipient)
+    it = s.get(Item, item) or fail(LookupError("no such item"))
+    rec = s.get(Facility, rid)
+    pos = {p.facility_id: p for p in positions(s, today(), item_id=it.id)}
+    mine = pos.get(rid)
+    need = qty or (mine.shortfall if mine and mine.shortfall else 1)
+    eligible, ruled_out, blocked = find_donors(it, rec, need, mine.demand_per_day if mine else 0.0,
+                                               list(s.scalars(select(Facility))), pos, today())
+    plan, left = [], need
+    for c in eligible:
+        if left <= 0:
+            break
+        take = min(c.offer, left)
+        plan.append({"donor_id": c.donor_id, "donor_name": c.donor_name, "qty": take})
+        left -= take
+    return {
+        "recipient": rec.name, "item": it.name, "unit": it.unit, "need": need,
+        "position": mine.to_dict() if mine and (a.role == "coordinator" or a.facility_id == rid) else None,
+        "blocked": blocked,
+        "eligible": [{"donor_id": c.donor_id, "donor_name": c.donor_name, "offer": c.offer, "score": c.score,
+                      "minutes": c.minutes, "rescues": c.rescues, "why": c.why} for c in eligible],
+        "ruled_out": [{"donor_id": c.donor_id, "donor_name": c.donor_name, "reason": c.reason,
+                       "minutes": c.minutes} for c in ruled_out],
+        "plan": plan, "uncovered": max(left, 0),
+        "escalate": bool(blocked) or left > 0,
+    }
+
+
+# --- inventory (direct entry, and offline replay) ---------------------------------------------
+
+class InventoryIn(BaseModel):
+    item_id: str
+    quantity: int = Field(ge=0)  # 0 is a valid count
+    facility_id: str | None = None
+    idem_key: str | None = None
+    on: date | None = None
+    lot: str | None = None           # receive
+    expiry: date | None = None       # receive
+    reason: str = "damaged"          # write-off
+    batch_id: str | None = None      # write-off
+    note: str = ""
+
+
+INVENTORY_OPS = ("receive", "issue", "write-off", "count", "unmet")
+
+
+def _inventory(s: Session, op: str, body: InventoryIn, a: Actor) -> str:
+    if op not in INVENTORY_OPS:
+        raise HTTPException(404, "unknown operation")
+    if a.role == "rider":
+        raise HTTPException(403, "riders can't change store records")
+    fid = scoped_facility(a, body.facility_id)
+    on = min(body.on or today(), today())
+    if s.get(Item, body.item_id) is None:
+        raise LedgerError("no such item")
+    who = f"{a.name} ({a.role})"
+    d = Draft(facility_id=fid, kind={"write-off": "write_off"}.get(op, op), item_id=body.item_id,
+              quantity=body.quantity, flags=[],
+              detail={k: v for k, v in {"lot": body.lot, "expiry": body.expiry.isoformat() if body.expiry else None,
+                                        "on": on.isoformat(), "to": body.note, "reason": body.reason,
+                                        "batch_id": body.batch_id, "idem_key": body.idem_key}.items() if v})
+    s.add(d)
+    s.flush()
+    return draft_ops.confirm(s, d, who, today())
+
+
+@app.post("/api/inventory/{op}")
+def inventory(op: str, body: InventoryIn, s: Session = Depends(get_session), a: Actor = Depends(actor)):
+    try:
+        result = _inventory(s, op, body, a)
+    except LedgerError as e:
+        s.rollback()
+        fail(e)
+    s.commit()
+    return {"ok": True, "result": result}
+
+
+class SyncOp(InventoryIn):
+    op: str
+
+
+class SyncIn(BaseModel):
+    device_id: str
+    ops: list[SyncOp] = Field(max_length=500)
+
+
+@app.post("/api/sync")
+def sync(body: SyncIn, s: Session = Depends(get_session), a: Actor = Depends(actor)):
+    """Replay a phone's offline queue in order. Each op is ok, duplicate (already applied) or conflict
+    (e.g. another phone already issued the last units). Conflicts are reported, never silently applied."""
+    results = []
+    for op in body.ops:
+        if not op.idem_key:
+            results.append({"idem_key": None, "status": "conflict", "detail": "offline ops need an idem_key"})
+            continue
+        if s.scalar(select(Event.id).where(Event.idem_key == op.idem_key)) is not None:
+            results.append({"idem_key": op.idem_key, "status": "duplicate", "detail": "already applied"})
+            continue
+        sp = s.begin_nested()
+        try:
+            detail = _inventory(s, op.op, op, a)
+            sp.commit()
+            results.append({"idem_key": op.idem_key, "status": "ok", "detail": detail})
+        except (LedgerError, HTTPException) as e:
+            sp.rollback()
+            results.append({"idem_key": op.idem_key, "status": "conflict",
+                            "detail": getattr(e, "detail", None) or str(e)})
+    s.add(AuditEntry(actor=f"{a.name} ({a.role})", action="sync",
+                     detail=f"device {body.device_id}: " + ", ".join(
+                         f"{k} {sum(r['status'] == k for r in results)}" for k in ("ok", "duplicate", "conflict"))))
+    s.commit()
+    return {"results": results}
+
+
+@app.get("/api/ledger/events")
+def events(facility_id: str | None = None, item_id: str | None = None, limit: int = 100,
+           s: Session = Depends(get_session), a: Actor = Depends(actor)):
+    fid = scoped_facility(a, facility_id) if (facility_id or a.role != "coordinator") else None
+    q = select(Event).order_by(Event.id.desc()).limit(min(limit, 500))
+    if fid:
+        q = q.where(Event.facility_id == fid)
+    if item_id:
+        q = q.where(Event.item_id == item_id)
+    return [{"id": e.id, "kind": e.kind, "facility_id": e.facility_id, "item_id": e.item_id,
+             "on": e.on.isoformat(), "actor": e.actor, "note": e.note, "quantity": e.quantity,
+             "reversed": e.reversed, "reverses_id": e.reverses_id, "transfer_id": e.transfer_id,
+             "postings": [{"facility_id": p.facility_id, "batch_id": p.batch_id, "bucket": p.bucket,
+                           "qty": p.qty} for p in e.postings]} for e in s.scalars(q)]
+
+
+class ReverseIn(BaseModel):
+    reason: str = Field(min_length=3)
+
+
+@app.post("/api/ledger/events/{eid}/reverse")
+def reverse_event(eid: int, body: ReverseIn, s: Session = Depends(get_session), a: Actor = Depends(actor)):
+    ev = s.get(Event, eid) or fail(LookupError("no such entry"))
+    scoped_facility(a, ev.facility_id)
+    if a.role not in ("pharmacist", "coordinator"):
+        raise HTTPException(403, "only a pharmacist or coordinator can reverse an entry")
+    try:
+        rev = ledger.reverse(s, eid, today(), f"{a.name} ({a.role})", body.reason)
+    except LedgerError as e:
+        s.rollback()
+        fail(e)
+    s.add(AuditEntry(actor=f"{a.name} ({a.role})", action="reverse", detail=f"#{eid}: {body.reason}"))
+    s.commit()
+    return {"reversal_id": rev.id}
 
 
 # --- chat -----------------------------------------------------------------------------
@@ -335,6 +539,20 @@ def draft_action(did: int, action: str, s: Session = Depends(get_session), a: Ac
         raise HTTPException(404, "unknown action")
     s.commit()
     return chat.draft_dict(s, d)
+
+
+# --- impact ---------------------------------------------------------------------------------
+
+_impact_cache: dict = {}
+
+
+@app.get("/api/impact")
+def impact():
+    """The 90-day replay across 10 worlds (simulated; computed once per server start)."""
+    if "r" not in _impact_cache:
+        from .simulate import replay
+        _impact_cache["r"] = replay()
+    return _impact_cache["r"]
 
 
 # --- trust ------------------------------------------------------------------------------

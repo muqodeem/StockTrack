@@ -22,7 +22,9 @@ RESERVED = "reserved"      # promised to a transfer, not yet dispatched
 IN_TRANSIT = "in_transit"  # on the road, held against the recipient
 CONSUMED = "consumed"      # issued to a ward or patient
 EXPIRED = "expired"
-VARIANCE = "variance"      # physical count corrections and transit losses
+DAMAGED = "damaged"        # broken, contaminated, cold chain failed
+LOSS = "loss"              # went missing in transit
+VARIANCE = "variance"      # physical count corrections
 PHYSICAL = (ON_HAND, RESERVED, IN_TRANSIT)
 
 
@@ -71,6 +73,8 @@ class Event(Base):
     quantity: Mapped[int] = mapped_column(Integer, default=0)  # for 'unmet', which moves no stock
     note: Mapped[str] = mapped_column(String, default="")
     transfer_id: Mapped[int | None] = mapped_column(ForeignKey("transfers.id"), nullable=True)
+    reverses_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reversed: Mapped[bool] = mapped_column(Boolean, default=False)
     postings: Mapped[list["Posting"]] = relationship(back_populates="event", cascade="all, delete-orphan")
 
 
@@ -101,9 +105,16 @@ class Transfer(Base):
     donor_id: Mapped[str] = mapped_column(ForeignKey("facilities.id"))
     recipient_id: Mapped[str] = mapped_column(ForeignKey("facilities.id"))
     quantity: Mapped[int]
-    status: Mapped[str]  # reserved | dispatched | received | cancelled
+    # requested -> reserved (donor approved) -> dispatched -> completed, or disputed on a short receipt.
+    # requested -> rejected; reserved -> cancelled.
+    status: Mapped[str]
     created_on: Mapped[date] = mapped_column(Date)
+    requested_by: Mapped[str] = mapped_column(String, default="")
+    proposal_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cold_box_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
     received_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(String, default="")
+    history: Mapped[list] = mapped_column(JSON, default=list)  # [{status, at, by, note}]
 
 
 class Proposal(Base):

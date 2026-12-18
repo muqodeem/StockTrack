@@ -170,7 +170,7 @@ def approve(s: Session, proposal: Proposal, actor: str, today: date) -> dict:
         for leg in proposal.plan["legs"]:
             t = transfers.create(s, item_id=proposal.item_id, donor_id=leg["donor_id"],
                                  recipient_id=proposal.facility_id, qty=leg["qty"], on=today,
-                                 actor=actor, idem_key=f"proposal-{proposal.id}-{leg['donor_id']}")
+                                 actor=actor, proposal_id=proposal.id)
             made.append(t.id)
         result["transfers"] = made
     proposal.status, proposal.decided_by = "approved", actor

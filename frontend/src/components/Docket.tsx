@@ -20,6 +20,7 @@ export default function Docket({ p, onMatch }: { p: Proposal; onMatch?: (p: Prop
   const { changed, toast } = useSession();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<null | "approved" | "dismissed">(null);
+  const [open, setOpen] = useState(false);
   const [yes, no] = ACTION[p.kind];
 
   const act = async (action: "approve" | "dismiss") => {
@@ -49,15 +50,18 @@ export default function Docket({ p, onMatch }: { p: Proposal; onMatch?: (p: Prop
     <article className={`docket u${p.urgency} ${done ? "done" : ""}`} aria-label={p.title}>
       <div className="docket-body">
         <div className="docket-top">
-          <span className="docket-no">
-            {KIND_LABEL[p.kind]} #{String(p.id).padStart(4, "0")} for {p.facility}
-          </span>
+          <span className="docket-no">{KIND_LABEL[p.kind]} for {p.facility}</span>
           {p.urgency === 1 && <span className="tag tag-red">Act today</span>}
           {p.urgency === 2 && <span className="tag tag-amber">This week</span>}
         </div>
         <h3>{p.title}</h3>
         <p className="why">{p.rationale}</p>
-        {legs.length > 0 && (
+        {(legs.length > 0 || p.kind === "escalate") && (
+          <button className="quiet plan-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Hide the plan" : p.kind === "escalate" ? `See the ${p.plan?.lines?.length ?? ""} stores in this order` : `See the plan: ${legs.map((l) => `${l.qty} from ${l.donor_name}`).join(", ")}`}
+          </button>
+        )}
+        {open && legs.length > 0 && (
           <div className="legs">
             {legs.map((l) => (
               <div className="leg" key={l.donor_id}>
@@ -70,7 +74,7 @@ export default function Docket({ p, onMatch }: { p: Proposal; onMatch?: (p: Prop
             ))}
           </div>
         )}
-        {p.kind === "escalate" && p.plan?.lines && (
+        {open && p.kind === "escalate" && p.plan?.lines && (
           <div className="legs">
             {p.plan.lines.map((l: any) => (
               <div className="leg" key={l.facility_id}>

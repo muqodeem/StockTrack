@@ -195,7 +195,7 @@ def proposals(status: str = "pending", s: Session = Depends(get_session), a: Act
     if a.role != "coordinator":
         rows = [p for p in rows if p.facility_id == a.facility_id
                 or any(l.get("donor_id") == a.facility_id for l in p.plan.get("legs", []))]
-    return [proposal_dict(s, p) for p in rows]
+    return [{**proposal_dict(s, p), "can_decide": _can_decide(a, p)} for p in rows]
 
 
 @app.post("/api/agent/scan")

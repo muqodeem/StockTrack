@@ -46,11 +46,12 @@ def main() -> None:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_init_script("localStorage.clear()")
 
-        # 1. The homepage, then the agent's inbox for Ikorodu's storekeeper.
+        # 1. The homepage, then the agent's inbox as the network coordinator sees it.
         page.goto(base + "/")
         page.wait_for_timeout(2600)
         shot(page, "00-home")
         page.goto(base + "/app")
+        persona(page, "ngozi")
         expect(page.get_by_text("Move 49 amps of Oxytocin")).to_be_visible(timeout=15000)
         page.wait_for_timeout(1500)  # map tiles
         shot(page, "01-overview")
@@ -64,6 +65,7 @@ def main() -> None:
 
         # 3. Staff talk to the agent the way they talk in the WhatsApp group.
         page.goto(base + "/app/chat")
+        persona(page, "bisi")
         box = page.get_by_label("Message")
         box.fill("Gave labour ward 20 oxy amp this morning. OPD ask for malaria test kit 10 but we no get.")
         box.press("Enter")
@@ -123,7 +125,7 @@ def main() -> None:
         expect(page.get_by_text("The trade-off we report")).to_be_visible(timeout=60000)
         shot(page, "10-impact")
         page.goto(base + "/app/audit")
-        expect(page.get_by_text("The ledger balances")).to_be_visible()
+        expect(page.get_by_text("Every unit of stock is accounted for")).to_be_visible()
         shot(page, "11-audit")
 
         # 8. On a phone.

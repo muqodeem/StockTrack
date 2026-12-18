@@ -90,6 +90,7 @@ export interface Proposal {
   evidence: any;
   status: string;
   decided_by: string | null;
+  can_decide?: boolean;
 }
 
 export interface StockRow {

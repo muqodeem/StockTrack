@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { naira } from "../api";
 import { useData } from "../session";
-import { PageHead } from "../components/ui";
+import { Verdict } from "../components/ui";
 
 // Baseline is context (grey); StockTrack is the one series in colour. Validated: ΔE 19+ under CVD.
 const BASE = "#6f8082";
@@ -42,21 +42,24 @@ export default function Impact() {
   })) ?? [], [data]);
 
   if (error) return <p className="error">{error}</p>;
-  if (!data) return <PageHead title="Impact">Replaying 90 days of the network across 10 simulated worlds…</PageHead>;
+  if (!data) return <Verdict tone="plain" title="Replaying 90 days of the network…" detail="Ten simulated worlds, each run twice. This takes a few seconds the first time." />;
 
   const by = Object.fromEntries(data.summary.map((m) => [m.metric, m]));
   const pct = (m: Metric) => `${m.change_pct_mean > 0 ? "+" : ""}${Math.round(m.change_pct_mean)}%`;
 
   return (
     <>
-      <PageHead title="Impact" actions={
-        <div className="seg" role="group" aria-label="View">
-          <button aria-pressed={view === "chart"} onClick={() => setView("chart")}>Charts</button>
-          <button aria-pressed={view === "table"} onClick={() => setView("table")}>Table</button>
-        </div>
-      }>
-        The same {data.facilities} facilities replayed for {data.days} days twice: each planning alone, then with StockTrack's agent running a courier loop every three days. Same demand, delays, partial fills and short-dated deliveries in both runs, repeated in {data.worlds} random worlds. All data is simulated.
-      </PageHead>
+      <Verdict tone="calm"
+        title={`With StockTrack, stockouts fell by ${Math.abs(Math.round(by.stockout_days.change_pct_mean))}% and expired stock by ${Math.abs(Math.round(by.expired_value.change_pct_mean))}%`}
+        detail={<>The same {data.facilities} stores replayed for {data.days} days, first each planning alone, then with StockTrack. Simulated data, averaged over {data.worlds} worlds.</>}
+        how={<>Both runs share the same demand, supplier delays, partial fills and short-dated deliveries. With StockTrack, the agent runs a courier loop every three days and moves only what donors can safely spare. The ranges below show the worst and best of the {data.worlds} worlds.</>}
+        actions={
+          <div className="seg" role="group" aria-label="View">
+            <button aria-pressed={view === "chart"} onClick={() => setView("chart")}>Charts</button>
+            <button aria-pressed={view === "table"} onClick={() => setView("table")}>Table</button>
+          </div>
+        }
+      />
 
       <div className="panel" style={{ marginBottom: 20 }}>
         <div className="figures" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", borderTop: 0 }}>

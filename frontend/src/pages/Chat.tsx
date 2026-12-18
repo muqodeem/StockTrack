@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, Draft } from "../api";
 import { useData, useSession } from "../session";
-import { PageHead } from "../components/ui";
+import { Verdict } from "../components/ui";
 
 interface ProposalRef { id: number; kind: string; status: string; can_decide: boolean }
 interface TransferRef { id: number; status: string }
@@ -210,8 +210,10 @@ export default function Chat() {
 
   return (
     <>
-      <PageHead
-        title="Talk to StockTrack"
+      <Verdict tone="plain"
+        title="Tell StockTrack what happened"
+        detail="Write the way you write in the WhatsApp group, in English or Pidgin, or send a bin card photo or a voice note. It drafts the entries; you confirm them."
+        how="StockTrack also writes to you first: when something here is running short, when another store needs help, and at every step of a transfer. Nothing is recorded until a person confirms it."
         actions={persona.role === "coordinator" && facilities ? (
           <label>Speaking for
             <select value={facility} onChange={(e) => setFacility(e.target.value)}>
@@ -219,9 +221,7 @@ export default function Chat() {
             </select>
           </label>
         ) : undefined}
-      >
-        Write the way you write in the WhatsApp group, in English or Pidgin, or send a photo of a bin card or a voice note. StockTrack drafts the entries; nothing is recorded until you confirm.
-      </PageHead>
+      />
       <div className="chat">
         <div className="chat-log" ref={log} aria-live="polite">
           {msgs.length === 0 && (

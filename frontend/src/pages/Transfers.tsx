@@ -1,32 +1,59 @@
 import { useState } from "react";
 import { api, plural, Transfer } from "../api";
 import { useData, useSession } from "../session";
-import { Empty, PageHead, Status } from "../components/ui";
+import { Empty, spell, Status, Verdict } from "../components/ui";
+import { Persona } from "../api";
+
+const OPEN = ["requested", "reserved", "dispatched", "disputed"];
+
+/** What this person should do next with a transfer, or null if it's someone else's turn. */
+function yourTurn(t: Transfer, p: Persona): string | null {
+  const coord = p.role === "coordinator";
+  const atDonor = coord || p.facility_id === t.donor_id;
+  const atRecipient = coord || p.facility_id === t.recipient_id;
+  const pharm = coord || p.role === "pharmacist";
+  if (t.status === "requested" && atDonor && pharm) return `approve ${plural(t.quantity, t.unit)} of ${t.item} for ${t.recipient}`;
+  if (t.status === "reserved" && atDonor && p.role === "rider") return `collect ${plural(t.quantity, t.unit)} of ${t.item} and take ${t.quantity === 1 ? "it" : "them"} to ${t.recipient}`;
+  if (t.status === "reserved" && atDonor && p.role !== "storekeeper") return `hand ${plural(t.quantity, t.unit)} of ${t.item} to the rider for ${t.recipient}`;
+  if (t.status === "dispatched" && atRecipient && p.role !== "rider") return `count the ${t.item} from ${t.donor} when it arrives`;
+  if (t.status === "disputed" && coord) return `close the dispute over ${t.item} from ${t.donor}`;
+  return null;
+}
 
 const STEPS = ["requested", "reserved", "dispatched", "completed"];
 const STEP_LABEL: Record<string, string> = { requested: "Requested", reserved: "Approved", dispatched: "On the road", completed: "Received" };
 
 export default function Transfers() {
+  const { persona } = useSession();
   const { data, error } = useData<Transfer[]>("/api/transfers");
   const [filter, setFilter] = useState<"open" | "all">("open");
-  const list = data?.filter((t) => filter === "all" || ["requested", "reserved", "dispatched", "disputed"].includes(t.status));
+  const list = data?.filter((t) => filter === "all" || OPEN.includes(t.status));
+  const open = data?.filter((t) => OPEN.includes(t.status)) ?? [];
+  const todo = open.map((t) => yourTurn(t, persona)).filter(Boolean) as string[];
+  const done = data?.filter((t) => t.status === "completed").length ?? 0;
+  const title = !data ? "Loading transfers…"
+    : todo.length ? `${spell(todo.length)} transfer${todo.length === 1 ? " needs" : "s need"} you`
+    : open.length ? `${spell(open.length)} transfer${open.length === 1 ? " is" : "s are"} moving, nothing for you to do`
+    : "No stock is moving right now";
+  const detail = !data ? null
+    : todo.length ? <>Next: {todo[0]}.</>
+    : open.length ? <>You'll get a message in chat at each step.</>
+    : <>{done ? `${spell(done)} completed so far. ` : ""}New transfers appear here once a pharmacist approves one.</>;
   return (
     <>
-      <PageHead
-        title="Transfers"
+      <Verdict tone={!data ? "plain" : todo.length ? "watch" : "calm"} title={title} detail={detail}
+        how="Approved stock is reserved at once so it can't be promised twice. It then stays on the road, counted at neither store, until the receiving store confirms what arrived. A short delivery opens a dispute and the gap is recorded as lost."
         actions={
           <div className="seg" role="group" aria-label="Show">
             <button aria-pressed={filter === "open"} onClick={() => setFilter("open")}>In progress</button>
             <button aria-pressed={filter === "all"} onClick={() => setFilter("all")}>All</button>
           </div>
         }
-      >
-        Approved stock is reserved at once so it can't be promised twice. It stays on the road, usable at neither end, until the receiving store confirms what arrived.
-      </PageHead>
+      />
       {error && <p className="error">{error}</p>}
       <div className="stack">
-        {list?.length === 0 && (
-          <div className="panel"><Empty><h3>No transfers {filter === "open" ? "in progress" : "yet"}</h3><p>Approve a transfer on What to do now, or ask StockTrack in chat who can spare something.</p></Empty></div>
+        {list?.length === 0 && filter === "all" && (
+          <div className="panel"><Empty><h3>No transfers yet</h3><p>Approve a transfer on What to do now, or ask StockTrack in chat who can spare something.</p></Empty></div>
         )}
         {list?.map((t) => <TransferCard key={t.id} t={t} />)}
       </div>

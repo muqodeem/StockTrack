@@ -49,7 +49,22 @@ async def lifespan(_app):
     # Warm the impact replay in the background so the first visitor doesn't wait for it.
     import threading
     threading.Thread(target=impact, daemon=True).start()
+    if os.getenv("KEEP_AWAKE") == "1" and os.getenv("RENDER_EXTERNAL_URL"):
+        threading.Thread(target=_keep_awake, args=(os.environ["RENDER_EXTERNAL_URL"],), daemon=True).start()
     yield
+
+
+def _keep_awake(url: str, every: int = 600) -> None:
+    """Free Render services sleep after 15 idle minutes, which also resets the demo data.
+    An outside request every 10 minutes keeps it up. (GitHub Actions pings too, as a backup.)"""
+    import time
+    import httpx
+    while True:
+        time.sleep(every)
+        try:
+            httpx.get(f"{url}/api/status", timeout=20)
+        except httpx.HTTPError:
+            pass
 
 
 app = FastAPI(title="StockTrack", lifespan=lifespan)

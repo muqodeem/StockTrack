@@ -4,7 +4,7 @@
 
 *Zura Hack, Beta Edition 2026. Tracks: AI & agents, Social impact.*
 
-**Live demo:** https://stocktrack-xzgh.onrender.com (free tier: the first visit after a quiet spell takes about a minute to wake up, and the demo data resets when it restarts)
+**Live demo:** https://stocktrack-xzgh.onrender.com (kept awake by a self-ping and a GitHub Actions cron; the demo data resets on each deploy)
 
 ![What to do now](docs/screenshots/01-overview.png)
 
@@ -50,7 +50,7 @@ A **photo of a paper bin card** is read line by line. Every running balance is r
 | `my_alerts` | pending proposals and open transfers | no |
 | `draft_issue`, `draft_unmet`, `draft_receive`, `draft_count`, `draft_request` | prepare an entry | only after a person confirms |
 
-**Models:** Claude Haiku 5.5 via OpenRouter if `OPENROUTER_API_KEY` is set; otherwise Qwen 3.8 27B on Groq (text, tools and photos), with GPT-OSS 120B as a fallback and Whisper for voice. With no key, a deterministic rule parser handles common messages, so the demo never breaks.
+**Models:** every configured key joins a fallback chain, so a rate limit or a busy model moves the call to the next one instead of failing. Chat: Claude Haiku 5.5 (OpenRouter) → Qwen 3.8 27B (Groq, about 2 s) → Gemini 2.5 Flash → GPT-OSS 120B. Bin-card photos: Claude Haiku 5.5 → Gemini 2.5 Flash → Qwen 3.8. Voice notes: Whisper on Groq. With no key, a deterministic rule parser handles common messages, so the demo never breaks.
 
 ## Run it
 

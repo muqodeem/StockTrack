@@ -82,6 +82,7 @@ class Turn:
     def __init__(self, s: Session, facility: Facility, today: date, message: Message):
         self.s, self.facility, self.today, self.message = s, facility, today, message
         self.drafts: list[Draft] = []
+        self.model: str | None = None
         self.steps: list[dict] = []  # tool calls, shown in the UI so people can see what the agent did
 
     # --- read tools ---------------------------------------------------------
@@ -230,7 +231,7 @@ def respond(s: Session, facility_id: str, text: str, today: date, actor: str = "
                   actions=[{"draft_id": d.id} for d in turn.drafts], created_at=utcnow())
     s.add(out)
     s.flush()
-    return {"reply": reply, "mode": mode, "steps": turn.steps, "message_id": out.id,
+    return {"reply": reply, "mode": mode, "model": turn.model, "steps": turn.steps, "message_id": out.id,
             "drafts": [draft_dict(s, d) for d in turn.drafts]}
 
 
@@ -239,6 +240,7 @@ def _model_loop(s: Session, turn: Turn, text: str) -> str:
                 *_history(s, turn.facility.id, turn.message.id), {"role": "user", "content": text}]
     for _ in range(MAX_TOOL_ROUNDS):
         m = llm.chat(messages, tools=TOOLS)
+        turn.model = m.pop("_model", None)
         calls = m.get("tool_calls") or []
         if not calls:
             return _clean(m.get("content") or "") or summary(turn)
@@ -339,6 +341,7 @@ def read_bin_card(s: Session, facility_id: str, image_b64: str, mime: str, today
     m = llm.chat([{"role": "user", "content": [
         {"type": "text", "text": BIN_CARD_PROMPT.replace("{today}", today.isoformat())},
         {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image_b64}"}}]}], max_tokens=1500)
+    model = m.pop("_model", None)
     raw = _clean(m.get("content") or "")
     raw = re.sub(r"^```(json)?|```$", "", raw.strip(), flags=re.M).strip()
     try:
@@ -371,7 +374,7 @@ def read_bin_card(s: Session, facility_id: str, image_b64: str, mime: str, today
     s.add(out)
     s.flush()
     return {"reply": reply, "rows": checked, "item": item.name if item else card.get("item"),
-            "drafts": [draft_dict(s, d) for d in turn.drafts], "mode": "model", "steps": []}
+            "drafts": [draft_dict(s, d) for d in turn.drafts], "mode": "model", "model": model, "steps": []}
 
 
 def check_balances(rows: list[dict]) -> list[dict]:

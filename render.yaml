@@ -9,5 +9,9 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: GEMINI_API_KEY
+        sync: false
       - key: RESET_TOKEN
         generateValue: true
+      - key: KEEP_AWAKE
+        value: "1"

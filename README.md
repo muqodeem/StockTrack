@@ -4,6 +4,8 @@
 
 *Zura Hack, Beta Edition 2026. Tracks: AI & agents, Social impact.*
 
+**Demo video (2:20):** [docs/demo/stocktrack-demo.mp4](docs/demo/stocktrack-demo.mp4), recorded from the real app, narrated with ElevenLabs (voice: Brian). Rebuild it with `scripts/demo_video/` (voice, record, compose).
+
 **Live demo:** https://stocktrack-xzgh.onrender.com (kept awake by a self-ping and a GitHub Actions cron; the demo data resets on each deploy)
 
 ![What to do now](docs/screenshots/01-overview.png)

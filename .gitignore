@@ -6,3 +6,10 @@ node_modules/
 frontend/dist/
 .pytest_cache/
 test_stocktrack*.db
+
+# demo video build files
+scripts/demo_video/voice/
+scripts/demo_video/rawvid/
+scripts/demo_video/raw.webm
+scripts/demo_video/timeline.json
+scripts/demo_video/subs.ass

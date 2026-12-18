@@ -54,8 +54,9 @@ QTY = {"type": "integer", "description": "Number of units (amps, tabs, tests, pa
 TOOLS = [
     _tool("check_stock", "This facility's stock position: days left, expiry risk, next delivery. "
           "Omit item for everything that needs attention.", {"item": ITEM}, []),
-    _tool("find_stock", "Which nearby facilities can safely spare an item, and why others can't.",
-          {"item": ITEM, "qty": QTY}, ["item", "qty"]),
+    _tool("find_stock", "Which nearby facilities can safely spare an item, and why others can't. "
+          "Leave qty out unless the user gave a number: it then searches for this facility's shortfall.",
+          {"item": ITEM, "qty": QTY}, ["item"]),
     _tool("my_alerts", "Pending agent proposals and open transfers involving this facility.", {}, []),
     _tool("draft_issue", "Draft stock issued to a ward or patient.",
           {"item": ITEM, "qty": QTY, "to": {"type": "string", "description": "Ward or department"}},
@@ -97,18 +98,22 @@ class Turn:
                             "will_expire_unused": p.at_risk, "confidence": round(p.confidence, 2)})
         return {"facility": self.facility.name, "items": out or "everything is fine"}
 
-    def find_stock(self, item: str, qty: int) -> dict:
+    def find_stock(self, item: str, qty: int | None = None) -> dict:
         it = find_item(self.s, item)
         if not it:
             return {"error": f"no item matches '{item}'"}
         pos = {p.facility_id: p for p in positions(self.s, self.today, item_id=it.id)}
         mine = pos.get(self.facility.id)
+        if not qty or qty <= 1:
+            # No number given: look for what this facility actually needs (or two weeks of its use).
+            qty = (mine.shortfall if mine and mine.shortfall else
+                   max(int(round((mine.demand_per_day if mine else 1) * 14)), 1))
         eligible, ruled_out, blocked = find_donors(
             it, self.facility, qty, mine.demand_per_day if mine else 0.0,
             list(self.s.scalars(select(Facility))), pos, self.today)
         if blocked:
             return {"blocked": blocked}
-        return {"item": it.name, "can_help": [{"facility": c.donor_name, "can_spare": c.offer, "minutes": c.minutes,
+        return {"item": it.name, "searched_for": qty, "can_help": [{"facility": c.donor_name, "can_spare": c.offer, "minutes": c.minutes,
                                                "why": c.why} for c in eligible[:4]],
                 "cannot_help": [{"facility": c.donor_name, "reason": c.reason} for c in ruled_out[:5]]}
 

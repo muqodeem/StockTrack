@@ -4,6 +4,8 @@
 
 *Zura Hack, Beta Edition 2026. Tracks: AI & agents, Social impact.*
 
+**Live demo:** https://stocktrack-xzgh.onrender.com (free tier: the first visit after a quiet spell takes about a minute to wake up, and the demo data resets when it restarts)
+
 ![What to do now](docs/screenshots/01-overview.png)
 
 > **Prior work.** StockTrack follows up on our earlier concept, StockBridge (10Alytics Global Hackathon 2026), which matched medicine surpluses to shortages between facilities. All code in this repository is new and was written during Zura Hack (7–20 Dec 2026). The new part is the agent: StockBridge was a dashboard that people had to check. StockTrack works on its own and comes to them.
@@ -25,9 +27,9 @@ Medicine shortages and medicine waste happen at the same time in the same city. 
 - [x] 90-day impact replay across 10 simulated worlds
 - [x] Web app: homepage, agent inbox with map, match drawer, chat (text, photo, voice), store, transfers, impact, audit, role switcher, offline mode, mobile layout
 - [x] Tests (31) and a browser script that drives the whole demo
-- [x] Docker image and Render config
+- [x] Docker image, deployed on Render
 - [ ] Data export and analysis notebook
-- [ ] Live deploy, evidence brief, pitch deck, demo video
+- [ ] Evidence brief, pitch deck, demo video
 
 ## Talking to the agent
 
@@ -67,6 +69,8 @@ cd frontend && npm install && npm run dev            # http://localhost:5173, pr
 For one server, run `npm run build` in `frontend/`; FastAPI then serves the app at http://localhost:8000.
 
 **Docker:** `docker build -t stocktrack . && docker run -p 8000:8000 -e GROQ_API_KEY=... stocktrack`
+
+**Render:** `render services create --name stocktrack --type web_service --repo https://github.com/Mozzicato/StockTrack --runtime docker --plan free --health-check-path /api/status --env-var GROQ_API_KEY=... --env-var RESET_TOKEN=...` (or use `render.yaml` as a Blueprint). Pushes to `main` redeploy automatically.
 
 **Demo walkthrough in a real browser:** with the server running, `pip install -r backend/requirements-dev.txt && python -m playwright install chromium && python scripts/e2e_screens.py`. It resets the data, plays the whole story below and saves the screenshots in `docs/screenshots`.
 

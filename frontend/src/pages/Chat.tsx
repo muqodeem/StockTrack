@@ -3,11 +3,17 @@ import { api, Draft } from "../api";
 import { useData, useSession } from "../session";
 import { PageHead } from "../components/ui";
 
+interface ProposalRef { id: number; kind: string; status: string; can_decide: boolean }
+interface TransferRef { id: number; status: string }
+
 interface Msg {
   id: number | string;
   role: "user" | "agent";
+  kind?: "chat" | "alert" | "update";
   text: string;
   drafts: Draft[];
+  proposals?: ProposalRef[];
+  transfers?: TransferRef[];
   steps?: { tool: string; args: any }[];
   rows?: any[];
   pending?: boolean;
@@ -19,6 +25,17 @@ const SUGGESTIONS = [
   "What's running low here?",
   "Received 200 amoxicillin, lot AMX2291, expires 2028-03-31",
 ];
+
+const PROPOSAL_STATUS: Record<string, string> = {
+  approved: "Approved", dismissed: "Not now", superseded: "No longer needed",
+};
+const TRANSFER_STATUS: Record<string, string> = {
+  requested: "Waiting for approval", reserved: "Reserved", dispatched: "On the road", completed: "Delivered",
+  disputed: "Short delivery", rejected: "Declined", cancelled: "Cancelled",
+};
+
+export const seenKey = (fid: string) => `st-seen-${fid}`;
+const lastId = (ms: Msg[]) => ms.reduce((n, m) => (typeof m.id === "number" && m.id > n ? m.id : n), 0);
 
 const TOOL_LABEL: Record<string, string> = {
   check_stock: "checked stock", find_stock: "searched the network", my_alerts: "checked alerts",
@@ -54,7 +71,33 @@ export default function Chat() {
   }, [history, fid]);
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight, behavior: "smooth" });
-  }, [msgs]);
+    const n = lastId(msgs);
+    if (n) {
+      localStorage.setItem(seenKey(fid), String(n));
+      window.dispatchEvent(new Event("st-seen"));
+    }
+  }, [msgs, fid]);
+
+  // The agent speaks first: pick up its new messages without a reload.
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const msgsRef = useRef(msgs);
+  msgsRef.current = msgs;
+  const poll = async () => {
+    if (busyRef.current || offline || loadedFor.current !== fid) return;
+    try {
+      const fresh = await api.get<Msg[]>(`/api/chat?facility_id=${fid}&after=${lastId(msgsRef.current)}`);
+      const have = new Set(msgsRef.current.map((m) => m.id));
+      const add = fresh.filter((m) => !have.has(m.id) && m.role === "agent");
+      if (add.length) setMsgs((x) => [...x, ...add]);
+    } catch {
+      /* try again next time */
+    }
+  };
+  useEffect(() => {
+    const t = setInterval(poll, 12000);
+    return () => clearInterval(t);
+  }, [fid, offline]);
 
   const push = (m: Msg) => setMsgs((x) => [...x, m]);
   const replace = (id: Msg["id"], m: Msg) => setMsgs((x) => x.map((y) => (y.id === id ? m : y)));
@@ -140,7 +183,21 @@ export default function Chat() {
       if (action === "confirm") {
         toast(nd.result);
         changed();
+        setTimeout(poll, 300);
       }
+    } catch (e: any) {
+      toast(e.message, "bad");
+    }
+  };
+
+  const decideProposal = async (p: ProposalRef, action: "approve" | "dismiss") => {
+    try {
+      await api.post(`/api/proposals/${p.id}/${action}`);
+      const mark = (q: ProposalRef) => (q.id === p.id ? { ...q, status: action === "approve" ? "approved" : "dismissed", can_decide: false } : q);
+      setMsgs((x) => x.map((m) => ({ ...m, proposals: m.proposals?.map(mark) })));
+      toast(action === "approve" ? "Approved. The units are reserved and the other store has been told." : "Noted. StockTrack will look for another way.");
+      changed();
+      setTimeout(poll, 300);
     } catch (e: any) {
       toast(e.message, "bad");
     }
@@ -177,8 +234,32 @@ export default function Chat() {
             </div>
           )}
           {msgs.map((m) => (
-            <div key={m.id} className={`bubble ${m.role}`}>
+            <div key={m.id} className={`bubble ${m.role} ${m.kind && m.kind !== "chat" ? `said-first ${m.kind}` : ""}`}>
+              {m.kind === "alert" && <span className="said-first-label">StockTrack noticed</span>}
+              {m.kind === "update" && <span className="said-first-label">Transfer update</span>}
               <span className={m.pending ? "faint" : ""}>{m.text}</span>
+              {m.proposals?.map((p) => (
+                <div key={p.id} className="row said-first-actions">
+                  {p.can_decide ? (
+                    <>
+                      <button className="primary" onClick={() => decideProposal(p, "approve")}>
+                        {p.kind === "transfer" ? "Approve and reserve" : p.kind === "escalate" ? "Approve the order" : "Done"}
+                      </button>
+                      <button className="quiet" onClick={() => decideProposal(p, "dismiss")}>Not now</button>
+                    </>
+                  ) : p.status === "pending" ? (
+                    <span className="tag tag-grey">{p.kind === "transfer" ? "Waiting for the other store" : p.kind === "escalate" ? "Waiting for the coordinator" : "Open"}</span>
+                  ) : (
+                    <span className={`tag ${p.status === "approved" ? "tag-green" : "tag-grey"}`}>{PROPOSAL_STATUS[p.status] ?? p.status}</span>
+                  )}
+                </div>
+              ))}
+              {m.transfers?.map((t) => (
+                <div key={t.id} className="row said-first-actions">
+                  <span className={`tag ${t.status === "completed" ? "tag-green" : "tag-grey"}`}>#{t.id} {TRANSFER_STATUS[t.status] ?? t.status}</span>
+                  {["requested", "reserved", "dispatched"].includes(t.status) && <a className="small" href="/app/transfers">Open in Transfers</a>}
+                </div>
+              ))}
               {m.steps && m.steps.length > 0 && (
                 <div className="steps">StockTrack {[...new Set(m.steps.map((s) => TOOL_LABEL[s.tool] ?? s.tool))].join(", ")}</div>
               )}

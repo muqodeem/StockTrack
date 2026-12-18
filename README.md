@@ -26,10 +26,27 @@ Medicine shortages and medicine waste happen at the same time in the same city. 
 - [x] Offline sync: queued actions replay exactly once; conflicts are reported, not applied
 - [x] 90-day impact replay across 10 simulated worlds
 - [x] Web app: homepage, agent inbox with map, match drawer, chat (text, photo, voice), store, transfers, impact, audit, role switcher, offline mode, mobile layout
-- [x] Tests (31) and a browser script that drives the whole demo
+- [x] Proactive agent: checks the network every 15 minutes and after every stock change, then messages the people who can act, once per change
+- [x] Tests (37) and a browser script that drives the whole demo
 - [x] Docker image, deployed on Render
 - [ ] Data export and analysis notebook
 - [ ] Evidence brief, pitch deck, demo video
+
+## The agent speaks first
+
+Nobody has to open a dashboard. StockTrack checks every shelf every 15 minutes (`AGENT_INTERVAL_MIN`) and straight after any stock changes, then writes to the people who can act, in their own chat:
+
+- **The store running short:** "Oxytocin will run out in about 3.8 days at your current use, and your next delivery is 8 days away. I've asked Maryland Specialist Hospital for 49 amps (25 would otherwise expire there)."
+- **The store that can help:** the request, with **Approve and reserve** / **Not now** in the message itself.
+- **A store whose old count blocks a donation:** "Please count your oxytocin… the last count was 25 days ago, so I can't offer any of it to Ikorodu."
+- **A store with stock about to expire:** the value at risk, and a promise to offer it to the next store that runs short.
+- **Transfers:** approved, on the road, arrived (with a thank-you to the donor for the units rescued), short, declined, and a nudge when one stalls.
+
+Each fact is said once, and again only if it gets more urgent. Stock already on its way counts against a shortage, so the agent never asks twice for the same gap. It never moves stock itself: a pharmacist approves every transfer.
+
+| The donor is asked | The short store hears back |
+|---|---|
+| ![](docs/screenshots/13-donor-asked.png) | ![](docs/screenshots/14-recipient-updated.png) |
 
 ## Talking to the agent
 

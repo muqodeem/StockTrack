@@ -141,6 +141,9 @@ class Message(Base):
     facility_id: Mapped[str] = mapped_column(ForeignKey("facilities.id"), index=True)
     role: Mapped[str]  # user | agent
     text: Mapped[str]
+    # chat: a reply in a conversation. alert: the agent spoke first. update: news on a transfer.
+    kind: Mapped[str] = mapped_column(String, default="chat")
+    # [{"draft_id": n}] | [{"proposal_id": n}] | [{"transfer_id": n}]
     actions: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -159,6 +162,14 @@ class Draft(Base):
     status: Mapped[str] = mapped_column(String, default="draft")  # draft | confirmed | discarded
     result: Mapped[str] = mapped_column(String, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AgentNote(Base):
+    """What the agent has already told whom, so it speaks once per change, not every round."""
+    __tablename__ = "agent_notes"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String, unique=True, index=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AuditEntry(Base):

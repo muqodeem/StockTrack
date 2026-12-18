@@ -302,3 +302,19 @@ details[open] > summary::after { content: "Hide"; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* The agent spoke first */
+.bubble.said-first { border-left: 3px solid var(--green); }
+.bubble.said-first.update { border-left-color: var(--ink-3); }
+.said-first-label { display: block; font-size: 12px; font-weight: 600; color: var(--green); margin-bottom: 3px; }
+.bubble.update .said-first-label { color: var(--ink-3); }
+.said-first-actions { margin-top: 8px; gap: 8px; align-items: center; white-space: normal; }
+
+.autopilot { display: grid; gap: 10px; padding: 16px 18px 6px; }
+.autopilot-head { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.autopilot-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.autopilot-feed li { padding: 10px 0; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
+.autopilot-feed li .who-when { display: flex; justify-content: space-between; gap: 8px; }
+.autopilot-feed li .to { font-weight: 600; font-size: 13px; }
+.autopilot-feed li .when { font-size: 12px; color: var(--ink-3); }
+.autopilot-feed li p { margin: 0; font-size: 14px; line-height: 1.45; }

@@ -5,10 +5,10 @@ import pytest
 from sqlalchemy import select
 
 from stocktrack import drafts, ledger, transfers
-from stocktrack.agent import chat, planner
+from stocktrack.agent import autopilot, chat, planner
 from stocktrack.insight import positions
 from stocktrack.ledger import LedgerError
-from stocktrack.models import Batch, Draft, Facility, Item, Proposal
+from stocktrack.models import Batch, Draft, Facility, Item, Message, Proposal
 from stocktrack.safety import find_donors
 
 from .conftest import COORD, staff
@@ -120,10 +120,68 @@ def test_scan_never_promises_the_same_units_twice(s, today):
         assert qty <= pos(s, today, donor, item).spare
 
 
-def test_rescan_supersedes_old_proposals(s, today):
-    first = planner.scan(s, today)
-    planner.scan(s, today)
-    assert all(p.status == "superseded" for p in first)
+def test_rescan_keeps_proposals_that_are_still_needed(s, today):
+    first = {p.id for p in planner.scan(s, today)}
+    again = {p.id for p in planner.scan(s, today)}
+    assert first and first == again  # same ids, so buttons in old messages keep working
+
+
+def test_stock_on_its_way_counts_against_a_shortage(s, today):
+    ask = next(p for p in planner.scan(s, today)
+               if p.kind == "transfer" and p.facility_id == "ikorodu-gh" and p.item_id == "oxytocin")
+    planner.approve(s, ask, "pharmacist", today)
+    again = planner.scan(s, today)
+    assert not any(p.kind == "transfer" and p.facility_id == "ikorodu-gh" and p.item_id == "oxytocin"
+                   for p in again)
+
+
+# --- the agent acting on its own ------------------------------------------------------------
+
+def _alerts(s, fid):
+    return s.scalars(select(Message).where(Message.facility_id == fid, Message.kind != "chat")).all()
+
+
+def test_round_tells_the_short_store_and_asks_the_donor(s, today):
+    autopilot.run_round(s, today, "test")
+    mine = [m.text for m in _alerts(s, "ikorodu-gh")]
+    theirs = [m.text for m in _alerts(s, "maryland-sh")]
+    assert any("Oxytocin" in t and "asked" in t for t in mine)
+    assert any("Ikorodu" in t and "Can you send" in t for t in theirs)
+    msg = next(m for m in _alerts(s, "maryland-sh") if "Can you send" in m.text)
+    assert msg.actions and "proposal_id" in msg.actions[0]
+
+
+def test_round_says_nothing_twice(s, today):
+    first = autopilot.run_round(s, today, "test")["messages"]
+    assert first > 0
+    assert autopilot.run_round(s, today, "test")["messages"] == 0
+
+
+def test_transfer_steps_are_reported_to_the_other_side(s, today):
+    autopilot.run_round(s, today, "test")
+    t = transfers.create(s, item_id="oxytocin", donor_id="maryland-sh", recipient_id="ikorodu-gh",
+                         qty=20, on=today, actor="t")
+    autopilot.run_round(s, today, "test")
+    assert any("approved 20 amps" in m.text for m in _alerts(s, "ikorodu-gh"))
+    transfers.dispatch(s, t, today, "rider", cold_box_confirmed=True)
+    transfers.receive(s, t, 20, today, "store")
+    autopilot.run_round(s, today, "test")
+    assert any("received 20 amps" in m.text and "Thank you" in m.text for m in _alerts(s, "maryland-sh"))
+
+
+def test_round_never_moves_stock(s, today):
+    before = ledger.verify(s)["events"]
+    autopilot.run_round(s, today, "test")
+    assert ledger.verify(s)["events"] == before
+
+
+def test_agent_alerts_reach_chat_with_buttons(client):
+    client.post("/api/agent/scan", headers=COORD)
+    hist = client.get("/api/chat", headers=staff("maryland-sh", "pharmacist")).json()
+    ask = next(m for m in hist if m["kind"] == "alert" and m["proposals"])
+    assert ask["proposals"][0]["can_decide"]
+    last = hist[-1]["id"]
+    assert client.get(f"/api/chat?after={last}", headers=staff("maryland-sh", "pharmacist")).json() == []
 
 
 # --- transfers ----------------------------------------------------------------------------

@@ -17,7 +17,7 @@ from sqlalchemy import func, select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from . import drafts as draft_ops, ledger, transfers  # noqa: E402
-from .agent import chat, llm, planner  # noqa: E402
+from .agent import autopilot, chat, llm, planner  # noqa: E402
 from .db import Base, SessionLocal, engine, get_session  # noqa: E402
 from .insight import positions  # noqa: E402
 from .safety import find_donors  # noqa: E402
@@ -39,7 +39,7 @@ def bootstrap(force: bool = False) -> None:
     with SessionLocal() as s:
         if s.scalar(select(func.count(Facility.id))) == 0:
             seed(s, today())
-            planner.scan(s, today())
+            autopilot.run_round(s, today(), "start of day")
             s.commit()
 
 
@@ -49,6 +49,7 @@ async def lifespan(_app):
     # Warm the impact replay in the background so the first visitor doesn't wait for it.
     import threading
     threading.Thread(target=impact, daemon=True).start()
+    autopilot.start_scheduler(SessionLocal, today, int(os.getenv("AGENT_INTERVAL_MIN", "15")))
     if os.getenv("KEEP_AWAKE") == "1" and os.getenv("RENDER_EXTERNAL_URL"):
         threading.Thread(target=_keep_awake, args=(os.environ["RENDER_EXTERNAL_URL"],), daemon=True).start()
     yield
@@ -103,6 +104,13 @@ def scoped_facility(a: Actor, facility_id: str | None) -> str:
     if a.role != "coordinator" and fid != a.facility_id:
         raise HTTPException(403, "you can only act for your own facility")
     return fid
+
+
+def react(s: Session, reason: str) -> None:
+    """Something changed: let the agent re-plan and message whoever needs to act, then save."""
+    s.flush()
+    autopilot.run_round(s, today(), reason)
+    s.commit()
 
 
 def fail(e: Exception):
@@ -192,9 +200,9 @@ def proposals(status: str = "pending", s: Session = Depends(get_session), a: Act
 
 @app.post("/api/agent/scan")
 def scan(s: Session = Depends(get_session), a: Actor = Depends(actor)):
-    new = planner.scan(s, today())
+    r = autopilot.run_round(s, today(), f"asked by {a.name}")
     s.commit()
-    return {"proposals": len(new)}
+    return {"proposals": r["open"], "messages": r["messages"]}
 
 
 def _can_decide(a: Actor, p: Proposal) -> bool:
@@ -216,7 +224,7 @@ def approve(pid: int, s: Session = Depends(get_session), a: Actor = Depends(acto
     except LedgerError as e:
         s.rollback()
         fail(e)
-    s.commit()
+    react(s, f"{a.name} approved: {p.title}")
     return {"proposal": proposal_dict(s, p), **result}
 
 
@@ -229,7 +237,7 @@ def dismiss(pid: int, s: Session = Depends(get_session), a: Actor = Depends(acto
         planner.dismiss(s, p, f"{a.name} ({a.role})")
     except LedgerError as e:
         fail(e)
-    s.commit()
+    react(s, f"{a.name} dismissed: {p.title}")
     return proposal_dict(s, p)
 
 
@@ -275,7 +283,7 @@ def request_transfer(body: TransferIn, s: Session = Depends(get_session), a: Act
         fail(e)
     s.add(AuditEntry(actor=f"{a.name} ({a.role})", action="transfer request",
                      detail=f"#{t.id} {t.quantity} {t.item_id} from {t.donor_id} to {t.recipient_id}"))
-    s.commit()
+    react(s, f"{a.name} requested a transfer")
     return transfer_dict(s, t)
 
 
@@ -326,7 +334,7 @@ def transfer_action(tid: int, action: str, body: TransferActionIn | None = None,
         fail(e)
     s.add(AuditEntry(actor=who, action=f"transfer {action}", detail=f"#{t.id} {t.quantity} {t.item_id}"
                      + (f" ({body.note})" if body.note else "")))
-    s.commit()
+    react(s, f"transfer #{t.id} {action}")
     return transfer_dict(s, t)
 
 
@@ -407,7 +415,7 @@ def inventory(op: str, body: InventoryIn, s: Session = Depends(get_session), a: 
     except LedgerError as e:
         s.rollback()
         fail(e)
-    s.commit()
+    react(s, f"{a.name}: {op}")
     return {"ok": True, "result": result}
 
 
@@ -468,7 +476,7 @@ def sync(body: SyncIn, s: Session = Depends(get_session), a: Actor = Depends(act
     s.add(AuditEntry(actor=f"{a.name} ({a.role})", action="sync",
                      detail=f"device {body.device_id}: " + ", ".join(
                          f"{k} {sum(r['status'] == k for r in results)}" for k in ("ok", "duplicate", "conflict"))))
-    s.commit()
+    react(s, f"{a.name} synced {len(body.ops)} offline entries")
     return {"results": results}
 
 
@@ -504,7 +512,7 @@ def reverse_event(eid: int, body: ReverseIn, s: Session = Depends(get_session), 
         s.rollback()
         fail(e)
     s.add(AuditEntry(actor=f"{a.name} ({a.role})", action="reverse", detail=f"#{eid}: {body.reason}"))
-    s.commit()
+    react(s, f"{a.name} reversed #{eid}")
     return {"reversal_id": rev.id}
 
 
@@ -559,16 +567,43 @@ async def chat_voice(file: UploadFile = File(...), facility_id: str | None = Non
     return {"transcript": text, **out}
 
 
+def message_dict(s: Session, m: Message, a: Actor) -> dict:
+    ds = [s.get(Draft, x["draft_id"]) for x in m.actions if "draft_id" in x]
+    ps = [s.get(Proposal, x["proposal_id"]) for x in m.actions if "proposal_id" in x]
+    ts = [s.get(Transfer, x["transfer_id"]) for x in m.actions if "transfer_id" in x]
+    return {"id": m.id, "role": m.role, "kind": m.kind, "text": m.text, "at": m.created_at.isoformat(),
+            "drafts": [chat.draft_dict(s, d) for d in ds if d],
+            "proposals": [{"id": p.id, "kind": p.kind, "title": p.title, "status": p.status,
+                           "can_decide": _can_decide(a, p) and p.status == "pending",
+                           "facility_id": p.facility_id, "item_id": p.item_id} for p in ps if p],
+            "transfers": [{"id": t.id, "status": t.status, "quantity": t.quantity, "item": t.item_id}
+                          for t in ts if t]}
+
+
 @app.get("/api/chat")
-def chat_history(facility_id: str | None = None, s: Session = Depends(get_session), a: Actor = Depends(actor)):
+def chat_history(facility_id: str | None = None, after: int = 0, s: Session = Depends(get_session),
+                 a: Actor = Depends(actor)):
+    """A facility's conversation. Pass after=<last id> to poll for what's new."""
     fid = scoped_facility(a, facility_id)
-    msgs = s.scalars(select(Message).where(Message.facility_id == fid).order_by(Message.id)).all()[-60:]
-    out = []
-    for m in msgs:
-        ds = [s.get(Draft, x["draft_id"]) for x in m.actions]
-        out.append({"id": m.id, "role": m.role, "text": m.text, "at": m.created_at.isoformat(),
-                    "drafts": [chat.draft_dict(s, d) for d in ds if d]})
-    return out
+    q = select(Message).where(Message.facility_id == fid, Message.id > after).order_by(Message.id)
+    msgs = s.scalars(q).all()[-60:]
+    return [message_dict(s, m, a) for m in msgs]
+
+
+@app.get("/api/agent/status")
+def agent_status():
+    return {**autopilot.STATE, "next_round_at": autopilot.next_round_at()}
+
+
+@app.get("/api/agent/activity")
+def agent_activity(limit: int = 25, s: Session = Depends(get_session), a: Actor = Depends(actor)):
+    """What the agent has said on its own: alerts and transfer updates, newest first."""
+    q = select(Message).where(Message.role == "agent", Message.kind != "chat").order_by(Message.id.desc())
+    if a.role != "coordinator":
+        q = q.where(Message.facility_id == a.facility_id)
+    names = {f.id: f.name for f in s.scalars(select(Facility))}
+    return [{**message_dict(s, m, a), "facility": names.get(m.facility_id, m.facility_id)}
+            for m in s.scalars(q.limit(min(limit, 100)))]
 
 
 @app.post("/api/drafts/{did}/{action}")
@@ -589,7 +624,7 @@ def draft_action(did: int, action: str, s: Session = Depends(get_session), a: Ac
             fail(e)
     else:
         raise HTTPException(404, "unknown action")
-    s.commit()
+    react(s, f"{a.name}: {action} {d.kind}")
     return chat.draft_dict(s, d)
 
 

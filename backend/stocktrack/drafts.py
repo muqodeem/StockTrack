@@ -111,7 +111,7 @@ def request_stock(s: Session, facility_id: str, item: Item, qty: int, actor: str
                      title=f"Order {qty} {item.unit} of {item.name} for {rec.name}",
                      rationale=f"{why[0].upper() + why[1:]}. Requested by {actor}.",
                      plan={"lines": [{"facility_id": facility_id, "facility_name": rec.name, "qty": qty}],
-                           "total": qty}, evidence={"reason": why})
+                           "total": qty, "requested_by": actor}, evidence={"reason": why})
         s.add(p)
         return f"{item.name} can't be moved between facilities, so I raised an order request instead"
     pos = {p.facility_id: p for p in positions(s, today, item_id=item.id)}
@@ -124,7 +124,7 @@ def request_stock(s: Session, facility_id: str, item: Item, qty: int, actor: str
                        title=f"Order {qty} {item.unit} of {item.name} for {rec.name}",
                        rationale=f"No facility can safely spare it ({top}). Requested by {actor}.",
                        plan={"lines": [{"facility_id": facility_id, "facility_name": rec.name, "qty": qty}],
-                             "total": qty}, evidence={}))
+                             "total": qty, "requested_by": actor}, evidence={}))
         return f"No one nearby can safely spare {item.name}, so I raised an order request"
     legs, need = [], qty
     for c in eligible:
@@ -139,7 +139,7 @@ def request_stock(s: Session, facility_id: str, item: Item, qty: int, actor: str
     s.add(Proposal(kind="transfer", facility_id=facility_id, item_id=item.id, urgency=1,
                    title=f"Move {moved} {item.unit} of {item.name} to {rec.name}",
                    rationale=f"Requested by {actor} at {rec.name}. {names} can send {moved} {item.unit}.",
-                   plan={"legs": legs, "need": qty, "covered": moved},
+                   plan={"legs": legs, "need": qty, "covered": moved, "requested_by": actor},
                    evidence={"eligible": [{"donor_id": c.donor_id, "donor_name": c.donor_name,
                                            "offer": c.offer, "score": c.score, "why": c.why} for c in eligible],
                              "ruled_out": [{"donor_id": c.donor_id, "donor_name": c.donor_name,

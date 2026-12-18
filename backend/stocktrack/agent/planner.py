@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..insight import Position, positions
 from ..ledger import LedgerError
-from ..models import AuditEntry, Facility, Item, Proposal
+from ..models import AuditEntry, Facility, Item, Proposal, Transfer
 from ..safety import MIN_CONFIDENCE, find_donors, item_blocked
 from .. import transfers
 
@@ -41,15 +41,27 @@ def plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def _key(p: Proposal) -> tuple:
+    return (p.kind, p.facility_id, p.item_id)
+
+
 def scan(s: Session, today: date) -> list[Proposal]:
-    """Replace pending proposals with a fresh set. Returns the new pending proposals."""
-    for old in s.scalars(select(Proposal).where(Proposal.status == "pending")):
-        old.status = "superseded"
+    """Work out what needs doing now. A proposal that is still needed keeps its id (so a message
+    or button that points at it keeps working) and is refreshed in place; one that is no longer
+    needed is superseded. Proposals a person asked for directly are left alone.
+    Returns the pending proposals, most urgent first."""
     items = {i.id: i for i in s.scalars(select(Item))}
     facs = {f.id: f for f in s.scalars(select(Facility))}
     all_pos = positions(s, today)
+    # Stock already on its way (requested, approved or on the road) counts against a shortage,
+    # so the agent doesn't ask twice for the same gap.
+    inbound: dict[tuple[str, str], int] = defaultdict(int)
+    for t in s.scalars(select(Transfer).where(Transfer.status.in_(["requested", "reserved", "dispatched"]))):
+        inbound[(t.recipient_id, t.item_id)] += t.quantity
     by_item: dict[str, dict[str, Position]] = defaultdict(dict)
     for p in all_pos:
+        if (coming := inbound.get((p.facility_id, p.item_id))):
+            p.shortfall = max(p.shortfall - coming, 0)
         by_item[p.item_id][p.facility_id] = p
 
     new: list[Proposal] = []
@@ -152,12 +164,27 @@ def scan(s: Session, today: date) -> list[Proposal]:
                                                f"first facility that runs short."),
                                     plan={"offer": p.at_risk}, evidence={"position": p.to_dict()}))
 
-    new.sort(key=lambda pr: (pr.urgency, {"transfer": 0, "escalate": 1, "recount": 2, "expiry_alert": 3}[pr.kind]))
+    pending = s.scalars(select(Proposal).where(Proposal.status == "pending")).all()
+    existing = {_key(p): p for p in pending if not p.plan.get("requested_by")}
+    kept: list[Proposal] = [p for p in pending if p.plan.get("requested_by")]
+    added = 0
     for pr in new:
-        s.add(pr)
-    s.add(AuditEntry(actor="agent", action="scan", detail=f"{len(new)} proposals"))
+        old = existing.pop(_key(pr), None)
+        if old is None:
+            s.add(pr)
+            kept.append(pr)
+            added += 1
+            continue
+        old.title, old.rationale, old.urgency = pr.title, pr.rationale, pr.urgency
+        old.plan, old.evidence = pr.plan, pr.evidence
+        kept.append(old)
+    for gone in existing.values():
+        gone.status = "superseded"
+    s.add(AuditEntry(actor="agent", action="scan",
+                     detail=f"{len(kept)} open, {added} new, {len(existing)} no longer needed"))
     s.flush()
-    return new
+    order = {"transfer": 0, "escalate": 1, "recount": 2, "expiry_alert": 3}
+    return sorted(kept, key=lambda pr: (pr.urgency, order[pr.kind], pr.id))
 
 
 def approve(s: Session, proposal: Proposal, actor: str, today: date) -> dict:

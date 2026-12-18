@@ -6,6 +6,48 @@ import MatchDrawer from "../components/MatchDrawer";
 import NetworkMap, { MapFacility } from "../components/NetworkMap";
 import { Empty, PageHead } from "../components/ui";
 
+interface AgentStatus { last_round_at: string | null; last_reason: string | null; last_messages: number; interval_min: number | null; next_round_at: string | null }
+interface Activity { id: number; kind: "alert" | "update"; text: string; at: string; facility: string }
+
+export function ago(iso: string | null): string {
+  if (!iso) return "not yet";
+  const z = /[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z";
+  const s = Math.max(0, (Date.now() - new Date(z).getTime()) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+function Autopilot() {
+  const { persona } = useSession();
+  const { data: st } = useData<AgentStatus>("/api/agent/status");
+  const { data: feed } = useData<Activity[]>("/api/agent/activity?limit=6");
+  return (
+    <div className="panel autopilot" aria-label="What StockTrack did on its own">
+      <div className="autopilot-head">
+        <h3>What StockTrack did on its own</h3>
+        {st && <span className="small faint">Last check {ago(st.last_round_at)}</span>}
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        It checks every shelf {st?.interval_min ? `every ${st.interval_min} minutes` : "on a schedule"} and right after any stock changes, then messages the store that is running short and the store that can help. It never moves stock: a pharmacist approves every transfer.
+      </p>
+      {feed && feed.length === 0 && <p className="small faint">Nothing to tell {persona.role === "coordinator" ? "anyone" : persona.facility} yet.</p>}
+      <ul className="autopilot-feed">
+        {feed?.map((m) => (
+          <li key={m.id}>
+            <div className="who-when">
+              <span className="to">{m.kind === "update" ? "Update to" : "Told"} {m.facility}</span>
+              <span className="when">{ago(m.at)}</span>
+            </div>
+            <p>{m.text}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 interface Network {
   facilities: (MapFacility & { area: string })[];
   kpis: { facilities: number; short: number; stocked_out: number; expiring_value: number; pending_proposals: number; open_transfers: number };
@@ -22,8 +64,8 @@ export default function Overview() {
   const scan = async () => {
     setScanning(true);
     try {
-      const r = await api.post<{ proposals: number }>("/api/agent/scan");
-      toast(`Scanned every shelf in the network: ${r.proposals} things need a decision.`);
+      const r = await api.post<{ proposals: number; messages: number }>("/api/agent/scan");
+      toast(`Checked every shelf: ${r.proposals} things need a decision` + (r.messages ? `, and ${r.messages} people were told.` : ". Everyone who needs to know already does."));
       changed();
     } catch (e: any) {
       toast(e.message, "bad");
@@ -41,7 +83,7 @@ export default function Overview() {
         title="What to do now"
         actions={<button onClick={scan} disabled={scanning}>{scanning ? "Scanning…" : "Scan the network again"}</button>}
       >
-        StockTrack checked every shelf, forecast what runs out before the next delivery, and drafted the fixes {forYou}. Nothing moves until a pharmacist approves.
+        StockTrack keeps checking every shelf, forecasts what runs out before the next delivery, drafts the fixes {forYou} and messages the people who can act. Nothing moves until a pharmacist approves.
       </PageHead>
       <div className="grid-overview">
         <section className="stack" aria-label="Proposals">
@@ -77,6 +119,7 @@ export default function Overview() {
               </div>
             )}
           </div>
+          <Autopilot />
           {net && (
             <div className="panel">
               <div className="panel-head"><h3>Facilities</h3><span className="faint small">{k?.facilities} in the network</span></div>

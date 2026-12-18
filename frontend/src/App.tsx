@@ -1,10 +1,11 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { PERSONAS, Proposal, ROLE_LABEL } from "./api";
 import { useData, useSession } from "./session";
 import Home from "./pages/Home";
 import Overview from "./pages/Overview";
-import Chat from "./pages/Chat";
+import Chat, { seenKey } from "./pages/Chat";
+import { api } from "./api";
 import Store from "./pages/Store";
 import Transfers from "./pages/Transfers";
 import Audit from "./pages/Audit";
@@ -18,11 +19,57 @@ export default function App() {
   return <Shell />;
 }
 
+/** Messages the agent sent this store that nobody has opened yet. Polls, and toasts anything new. */
+function useUnread(fid: string | null, onChat: boolean) {
+  const { offline, toast, changed } = useSession();
+  const [unread, setUnread] = useState(0);
+  const toasted = useRef(0);
+  useEffect(() => {
+    if (!fid || offline) {
+      setUnread(0);
+      return;
+    }
+    let live = true;
+    const check = async () => {
+      const seen = Number(localStorage.getItem(seenKey(fid)) || 0);
+      try {
+        const ms = await api.get<{ id: number; role: string; kind: string; text: string }[]>(
+          `/api/chat?facility_id=${fid}&after=${seen}`);
+        if (!live) return;
+        const said = ms.filter((m) => m.role === "agent" && m.kind !== "chat");
+        setUnread(said.length);
+        const newest = said[said.length - 1];
+        if (newest && newest.id > toasted.current) {
+          if (toasted.current && !onChat) {
+            toast(`StockTrack: ${newest.text.length > 110 ? newest.text.slice(0, 107) + "…" : newest.text}`);
+            changed();
+          }
+          toasted.current = newest.id;
+        }
+      } catch {
+        /* next time */
+      }
+    };
+    check();
+    const t = setInterval(check, 15000);
+    const onSeen = () => check();
+    window.addEventListener("st-seen", onSeen);
+    return () => {
+      live = false;
+      clearInterval(t);
+      window.removeEventListener("st-seen", onSeen);
+    };
+  }, [fid, offline, onChat]);
+  return onChat ? 0 : unread;
+}
+
 function Shell() {
   const { persona, choose, offline, setOffline, queue, sync, toast } = useSession();
   const { data: proposals } = useData<Proposal[]>("/api/proposals");
   const { data: verify } = useData<{ ok: boolean; events: number }>("/api/ledger/verify");
   const urgent = proposals?.filter((p) => p.urgency === 1).length ?? 0;
+  const { pathname } = useLocation();
+  const unread = useUnread(persona.facility_id ?? null, pathname === "/app/chat");
 
   const goOnline = async () => {
     setOffline(false);
@@ -41,7 +88,7 @@ function Shell() {
 
   const links: [string, string, number?][] = [
     ["/app", "What to do now", urgent],
-    ["/app/chat", "Talk to StockTrack"],
+    ["/app/chat", "Talk to StockTrack", unread],
     ["/app/store", persona.role === "coordinator" ? "Stores" : "My store"],
     ["/app/transfers", "Transfers"],
     ["/app/impact", "Impact"],
@@ -59,7 +106,7 @@ function Shell() {
           {links.map(([to, label, count]) => (
             <NavLink key={to} to={to} end={to === "/app"}>
               {label}
-              {count ? <span className="count" aria-label={`${count} urgent`}>{count}</span> : null}
+              {count ? <span className="count" aria-label={to === "/app/chat" ? `${count} new messages` : `${count} urgent`}>{count}</span> : null}
             </NavLink>
           ))}
         </nav>

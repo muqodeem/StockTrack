@@ -7,6 +7,7 @@ Then:
 
 The data is reset first. Chat uses whichever model key the server has.
 """
+import re
 import argparse
 import json
 from pathlib import Path
@@ -86,7 +87,7 @@ def main() -> None:
         # 4. Maryland's pharmacist verifies and approves: the stock is reserved at once.
         page.goto(base + "/app")
         persona(page, "kemi")
-        docket = page.locator("article.docket", has_text="Move 49 amps of Oxytocin")
+        docket = page.locator("article.docket", has_text=re.compile(r"Move \d+ amps of Oxytocin"))
         docket.get_by_role("button", name="Approve and reserve").click()
         expect(docket.get_by_text("Approved")).to_be_visible()
         shot(page, "05-approved")

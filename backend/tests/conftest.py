@@ -8,6 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["DATABASE_URL"] = "sqlite:///./test_stocktrack.db"
+os.environ["AGENT_INTERVAL_MIN"] = "0"
 # Tests never call a model: the deterministic rule parser stands in.
 for k in ("OPENROUTER_API_KEY", "GROQ_API_KEY"):
     os.environ[k] = ""

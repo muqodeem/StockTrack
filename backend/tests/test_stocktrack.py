@@ -311,3 +311,18 @@ def test_simulation_is_deterministic_and_helps():
     assert a["summary"] == b["summary"]
     by = {m["metric"]: m for m in a["summary"]}
     assert by["stockout_days"]["change_pct_mean"] < 0 and by["unmet_units"]["change_pct_mean"] < 0
+
+
+def test_receipt_confirmed_offline_syncs_once(client):
+    r = client.post("/api/transfers", json={"item_id": "amoxicillin", "donor_id": "mushin-gh", "quantity": 50},
+                    headers=staff("isolo-phc", "pharmacist"))
+    tid = r.json()["id"]
+    client.post(f"/api/transfers/{tid}/approve", headers=staff("mushin-gh", "pharmacist"))
+    client.post(f"/api/transfers/{tid}/dispatch", headers=staff("mushin-gh", "rider"))
+    queue = {"device_id": "isolo-phone", "ops": [
+        {"op": "transfer-receive", "transfer_id": tid, "item_id": "amoxicillin", "quantity": 50, "idem_key": "isolo-1"}]}
+    first = client.post("/api/sync", json=queue, headers=staff("isolo-phc")).json()["results"]
+    again = client.post("/api/sync", json=queue, headers=staff("isolo-phc")).json()["results"]
+    assert first[0]["status"] == "ok" and again[0]["status"] == "duplicate"
+    assert client.get("/api/transfers", headers=COORD).json()[0]["status"] == "completed"
+    assert client.get("/api/ledger/verify").json()["ok"]

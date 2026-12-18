@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: stocktrack
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/status
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: RESET_TOKEN
+        generateValue: true

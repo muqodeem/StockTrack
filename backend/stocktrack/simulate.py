@@ -267,7 +267,7 @@ def _bridge_run(day, shelf, rates, issued_hist, deliveries, facs, items, t, usab
     if stops:
         # One courier loop per run through every stop (nearest-neighbour tour, a fair upper bound).
         t.trips += 1
-        t.km += _tour_km([facs[f] for f in stops])
+        t.km += _tour_km([facs[f] for f in sorted(stops)])
 
 
 def replay(worlds: int = 10, first_seed: int = 100) -> dict:

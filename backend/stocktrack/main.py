@@ -46,6 +46,9 @@ def bootstrap(force: bool = False) -> None:
 @asynccontextmanager
 async def lifespan(_app):
     bootstrap()
+    # Warm the impact replay in the background so the first visitor doesn't wait for it.
+    import threading
+    threading.Thread(target=impact, daemon=True).start()
     yield
 
 
@@ -385,11 +388,27 @@ def inventory(op: str, body: InventoryIn, s: Session = Depends(get_session), a: 
 
 class SyncOp(InventoryIn):
     op: str
+    transfer_id: int | None = None  # for op 'transfer-receive'
 
 
 class SyncIn(BaseModel):
     device_id: str
     ops: list[SyncOp] = Field(max_length=500)
+
+
+def _offline_receipt(s: Session, op: SyncOp, a: Actor) -> str | None:
+    """A delivery confirmed on a phone with no signal. Returns None if it was already confirmed."""
+    t = s.get(Transfer, op.transfer_id or 0)
+    if t is None:
+        raise LedgerError("no such transfer")
+    scoped_facility(a, t.recipient_id)
+    if a.role == "rider":
+        raise LedgerError("the receiving store confirms deliveries, not the rider")
+    if t.status in ("completed", "disputed"):
+        return None  # a delivery is received once; a replayed queue just reports it
+    transfers.receive(s, t, op.quantity, min(op.on or today(), today()), f"{a.name} ({a.role})",
+                      note="confirmed offline, synced later")
+    return f"received {op.quantity} of {t.quantity} ({t.status})"
 
 
 @app.post("/api/sync")
@@ -406,7 +425,15 @@ def sync(body: SyncIn, s: Session = Depends(get_session), a: Actor = Depends(act
             continue
         sp = s.begin_nested()
         try:
-            detail = _inventory(s, op.op, op, a)
+            if op.op == "transfer-receive":
+                detail = _offline_receipt(s, op, a)
+                if detail is None:
+                    sp.rollback()
+                    results.append({"idem_key": op.idem_key, "status": "duplicate",
+                                    "detail": "this delivery was already confirmed"})
+                    continue
+            else:
+                detail = _inventory(s, op.op, op, a)
             sp.commit()
             results.append({"idem_key": op.idem_key, "status": "ok", "detail": detail})
         except (LedgerError, HTTPException) as e:

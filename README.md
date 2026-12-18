@@ -2,7 +2,9 @@
 
 **An AI stock agent for health facilities: it watches every shelf in the network, sees shortages and expiries coming, and drafts the fix for a human to approve.**
 
-*Zura Hack · Beta Edition 2026 · Tracks: AI & agents, Social impact*
+*Zura Hack, Beta Edition 2026. Tracks: AI & agents, Social impact.*
+
+![What to do now](docs/screenshots/01-overview.png)
 
 > **Prior work.** StockTrack follows up on our earlier concept, StockBridge (10Alytics Global Hackathon 2026), which matched medicine surpluses to shortages between facilities. All code in this repository is new and was written during Zura Hack (7–20 Dec 2026). The new part is the agent: StockBridge was a dashboard that people had to check. StockTrack works on its own and comes to them.
 
@@ -21,10 +23,11 @@ Medicine shortages and medicine waste happen at the same time in the same city. 
 - [x] Direct inventory entry (receive, issue, write-off, count, unmet) and reversals
 - [x] Offline sync: queued actions replay exactly once; conflicts are reported, not applied
 - [x] 90-day impact replay across 10 simulated worlds
-- [ ] Web app: agent inbox, network view, chat, audit trail
-- [x] Tests (30)
+- [x] Web app: homepage, agent inbox with map, match drawer, chat (text, photo, voice), store, transfers, impact, audit, role switcher, offline mode, mobile layout
+- [x] Tests (31) and a browser script that drives the whole demo
+- [x] Docker image and Render config
 - [ ] Data export and analysis notebook
-- [ ] Deploy, screenshots, evidence brief, pitch deck, demo video
+- [ ] Live deploy, evidence brief, pitch deck, demo video
 
 ## Talking to the agent
 
@@ -55,7 +58,32 @@ python -m venv .venv && .venv/Scripts/activate      # macOS/Linux: source .venv/
 pip install -r requirements.txt
 cp ../.env.example ../.env                           # add GROQ_API_KEY or OPENROUTER_API_KEY
 uvicorn stocktrack.main:app --reload                 # seeds the simulated network on first start
-pytest -q                                            # 30 tests
+pytest -q                                            # 31 tests
+
+# web app (Node 20+), in another terminal
+cd frontend && npm install && npm run dev            # http://localhost:5173, proxies /api to :8000
 ```
+
+For one server, run `npm run build` in `frontend/`; FastAPI then serves the app at http://localhost:8000.
+
+**Docker:** `docker build -t stocktrack . && docker run -p 8000:8000 -e GROQ_API_KEY=... stocktrack`
+
+**Demo walkthrough in a real browser:** with the server running, `pip install -r backend/requirements-dev.txt && python -m playwright install chromium && python scripts/e2e_screens.py`. It resets the data, plays the whole story below and saves the screenshots in `docs/screenshots`.
+
+## Demo story
+
+1. **What to do now**, as Bisi (storekeeper, Ikorodu). Ikorodu has 3.8 days of oxytocin and the delivery is 8 days away. The agent's docket: move 49 amps from Maryland Specialist, 25 of which would otherwise expire. **Why not the other 5?** lists each reason: no cold storage, lapsed licence, a count 25 days old, too far for a cold-chain run.
+2. **Talk to StockTrack.** "Gave labour ward 20 oxy amp this morning. OPD ask for malaria test kit 10 but we no get." becomes two drafts. "Who get oxytocin wey fit help us?" gets an answer in Pidgin. The **sample bin card** photo is read line by line and the line where the card's arithmetic is wrong is flagged.
+3. Switch to **Kemi (pharmacist, Maryland)** and approve: the stock is reserved at once.
+4. Switch to **Musa (rider)**: dispatch is blocked until the cold box is confirmed.
+5. Back to Bisi, **go offline**, confirm the receipt, reconnect: it syncs exactly once and the transfer completes.
+6. **Impact** shows the 90-day replay; **Audit** proves every entry balances.
+
+| Docket and map | Ruled-out reasons | Chat in Pidgin | Bin card check |
+|---|---|---|---|
+| ![](docs/screenshots/01-overview.png) | ![](docs/screenshots/02-match.png) | ![](docs/screenshots/03-chat.png) | ![](docs/screenshots/04-bincard.png) |
+| **Cold box before dispatch** | **Offline receipt** | **Impact** | **On a phone** |
+| ![](docs/screenshots/06-coldbox.png) | ![](docs/screenshots/07-offline.png) | ![](docs/screenshots/10-impact.png) | ![](docs/screenshots/12-mobile.png) |
+
 
 All facilities are fictional and all data is simulated.

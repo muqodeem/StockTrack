@@ -89,7 +89,7 @@ For one server, run `npm run build` in `frontend/`; FastAPI then serves the app 
 
 **Docker:** `docker build -t stocktrack . && docker run -p 8000:8000 -e GROQ_API_KEY=... stocktrack`
 
-**Render:** `render services create --name stocktrack --type web_service --repo https://github.com/Mozzicato/StockTrack --runtime docker --plan free --health-check-path /api/status --env-var GROQ_API_KEY=... --env-var RESET_TOKEN=...` (or use `render.yaml` as a Blueprint). Pushes to `main` redeploy automatically.
+**Render:** `render services create --name stocktrack --type web_service --repo https://github.com/muqodeem/StockTrack --runtime docker --plan free --health-check-path /api/status --env-var GROQ_API_KEY=... --env-var RESET_TOKEN=...` (or use `render.yaml` as a Blueprint). Pushes to `main` redeploy automatically.
 
 **Demo walkthrough in a real browser:** with the server running, `pip install -r backend/requirements-dev.txt && python -m playwright install chromium && python scripts/e2e_screens.py`. It resets the data, plays the whole story below and saves the screenshots in `docs/screenshots`.
 

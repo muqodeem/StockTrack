@@ -4,13 +4,13 @@
 
 *Zura Hack, Beta Edition 2026. Tracks: AI & agents, Social impact.*
 
-**Demo video (2:20):** [docs/demo/stocktrack-demo.mp4](docs/demo/stocktrack-demo.mp4), recorded from the real app, narrated with ElevenLabs (voice: Brian). Rebuild it with `scripts/demo_video/` (voice, record, compose).
+**Demo video (1:58):** [docs/demo/stocktrack-demo.mp4](docs/demo/stocktrack-demo.mp4), recorded from the real app, narrated with ElevenLabs (voice: Brian). Rebuild it with `scripts/demo_video/` (voice, record, compose).
 
 **Live demo:** https://stocktrack-xzgh.onrender.com (kept awake by a self-ping and a GitHub Actions cron; the demo data resets on each deploy)
 
 ![What to do now](docs/screenshots/01-overview.png)
 
-> **Prior work.** StockTrack follows up on our earlier concept, StockBridge (10Alytics Global Hackathon 2026), which matched medicine surpluses to shortages between facilities. All code in this repository is new and was written during Zura Hack (7–20 Dec 2026). The new part is the agent: StockBridge was a dashboard that people had to check. StockTrack works on its own and comes to them.
+> All code in this repository was written during Zura Hack (7–20 Dec 2026).
 
 ## Problem
 
@@ -29,7 +29,7 @@ Medicine shortages and medicine waste happen at the same time in the same city. 
 - [x] 90-day impact replay across 10 simulated worlds
 - [x] Web app: homepage, agent inbox with map, match drawer, chat (text, photo, voice), store, transfers, impact, audit, role switcher, offline mode, mobile layout
 - [x] Proactive agent: checks the network every 15 minutes and after every stock change, then messages the people who can act, once per change
-- [x] Tests (37) and a browser script that drives the whole demo
+- [x] Tests (38) and a browser script that drives the whole demo
 - [x] Docker image, deployed on Render
 - [ ] Data export and analysis notebook
 - [ ] Evidence brief, pitch deck, demo video
@@ -79,7 +79,7 @@ python -m venv .venv && .venv/Scripts/activate      # macOS/Linux: source .venv/
 pip install -r requirements.txt
 cp ../.env.example ../.env                           # add GROQ_API_KEY or OPENROUTER_API_KEY
 uvicorn stocktrack.main:app --reload                 # seeds the simulated network on first start
-pytest -q                                            # 31 tests
+pytest -q                                            # 38 tests
 
 # web app (Node 20+), in another terminal
 cd frontend && npm install && npm run dev            # http://localhost:5173, proxies /api to :8000

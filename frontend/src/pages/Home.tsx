@@ -62,7 +62,7 @@ export default function Home() {
       </section>
 
       <footer className="home-foot">
-        <span>StockTrack, built for Zura Hack 2026. Follows our earlier StockBridge concept.</span>
+        <span>StockTrack, built for Zura Hack 2026.</span>
         <span>Recommends only. Licensed pharmacists approve every transfer.</span>
       </footer>
     </div>
